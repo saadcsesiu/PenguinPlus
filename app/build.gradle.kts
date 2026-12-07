@@ -13,6 +13,8 @@ import org.gradle.api.provider.Property
 import org.gradle.api.provider.ValueSource
 import org.gradle.api.provider.ValueSourceParameters
 import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.InputDirectory
+import org.gradle.api.tasks.Internal
 import org.gradle.api.tasks.InputFile
 import org.gradle.api.tasks.Optional
 import org.gradle.api.tasks.OutputDirectory
@@ -28,6 +30,44 @@ plugins {
   alias(libs.plugins.google.services)
 }
 
+abstract class StageFfmpegCxxRuntimeTask : DefaultTask() {
+  @get:Internal
+  abstract val ndkDirectory: DirectoryProperty
+
+  @get:OutputDirectory
+  abstract val outputDirectory: DirectoryProperty
+
+  @TaskAction
+  fun stageRuntime() {
+    val ndkRoot = ndkDirectory.get().asFile
+    val prebuiltRoot = File(ndkRoot, "toolchains/llvm/prebuilt")
+    val hostTag = when {
+      System.getProperty("os.name").lowercase().contains("win") -> "windows-x86_64"
+      System.getProperty("os.name").lowercase().contains("mac") -> "darwin-x86_64"
+      else -> "linux-x86_64"
+    }
+    val toolchain = File(prebuiltRoot, hostTag).takeIf { it.isDirectory }
+      ?: throw GradleException("Android NDK toolchain " + hostTag + " was not found.")
+    val abiTriples = mapOf(
+      "arm64-v8a" to "aarch64-linux-android",
+      "armeabi-v7a" to "arm-linux-androideabi",
+      "x86" to "i686-linux-android",
+      "x86_64" to "x86_64-linux-android"
+    )
+    val outputRoot = outputDirectory.get().asFile
+    outputRoot.deleteRecursively()
+    abiTriples.forEach { (abi, triple) ->
+      val source = File(toolchain, "sysroot/usr/lib/" + triple + "/libc++_shared.so")
+      if (!source.isFile || source.length() == 0L) {
+        throw GradleException("NDK libc++_shared.so is missing for ABI " + abi)
+      }
+      val destination = File(outputRoot, abi + "/libc++_shared.so")
+      destination.parentFile.mkdirs()
+      source.copyTo(destination, overwrite = true)
+    }
+    logger.lifecycle("Staged NDK libc++_shared.so for all supported ABIs.")
+  }
+}
 abstract class SourceIdentityValueSource :
     ValueSource<String, SourceIdentityValueSource.Params> {
   interface Params : ValueSourceParameters {
@@ -346,52 +386,17 @@ android {
   }
 }
 
-val ffmpegCxxRuntimeJniDir = layout.buildDirectory.dir("generated/jniLibs/ffmpeg-cxx-runtime")
-val stageFfmpegCxxRuntime = tasks.register("stageFfmpegCxxRuntime") {
-  val ndkDirectory = android.sdkComponents.ndkDirectory
-  inputs.dir(ndkDirectory)
-  outputs.dir(ffmpegCxxRuntimeJniDir)
-  doLast {
-    val ndkRoot = ndkDirectory.get().asFile
-    val prebuiltRoot = File(ndkRoot, "toolchains/llvm/prebuilt")
-    val hostTag = when {
-      System.getProperty("os.name").lowercase().contains("win") -> "windows-x86_64"
-      System.getProperty("os.name").lowercase().contains("mac") -> "darwin-x86_64"
-      else -> "linux-x86_64"
-    }
-    val toolchain = File(prebuiltRoot, hostTag).takeIf { it.isDirectory }
-      ?: throw GradleException("Android NDK toolchain " + hostTag + " was not found.")
-    val abiTriples = mapOf(
-      "arm64-v8a" to "aarch64-linux-android",
-      "armeabi-v7a" to "arm-linux-androideabi",
-      "x86" to "i686-linux-android",
-      "x86_64" to "x86_64-linux-android"
-    )
-    val outputRoot = ffmpegCxxRuntimeJniDir.get().asFile
-    outputRoot.deleteRecursively()
-    abiTriples.forEach { (abi, triple) ->
-      val source = File(toolchain, "sysroot/usr/lib/" + triple + "/libc++_shared.so")
-      if (!source.isFile || source.length() == 0L) {
-        throw GradleException("NDK libc++_shared.so is missing for ABI " + abi)
-      }
-      val destination = File(outputRoot, abi + "/libc++_shared.so")
-      destination.parentFile.mkdirs()
-      source.copyTo(destination, overwrite = true)
-    }
-    logger.lifecycle("Staged NDK libc++_shared.so for all supported ABIs.")
-  }
-}
-
-android.sourceSets.getByName("main").jniLibs.srcDir(ffmpegCxxRuntimeJniDir)
-tasks.configureEach {
-  if (name.startsWith("merge") &&
-      (name.endsWith("JniLibFolders") || name.endsWith("NativeLibs"))) {
-    dependsOn(stageFfmpegCxxRuntime)
-  }
-}
 androidComponents {
   onVariants { variant ->
     val capVariant = variant.name.replaceFirstChar { it.uppercase() }
+    val ffmpegCxxTask = tasks.register<StageFfmpegCxxRuntimeTask>("stage${capVariant}FfmpegCxxRuntime") {
+      ndkDirectory.set(androidComponents.sdkComponents.ndkDirectory)
+      outputDirectory.set(layout.buildDirectory.dir("generated/jniLibs/ffmpeg-cxx-runtime/${variant.name}"))
+    }
+    variant.sources.jniLibs?.addGeneratedSourceDirectory(
+      ffmpegCxxTask,
+      StageFfmpegCxxRuntimeTask::outputDirectory
+    )
     val uniqueId = "penguin-$appVersionName-c$appVersionCode-${variant.name}-$computedShortHash"
     val assetTask = tasks.register<GenerateBuildIdentityAssetTask>(
         "generate${capVariant}BuildIdentityAsset"
