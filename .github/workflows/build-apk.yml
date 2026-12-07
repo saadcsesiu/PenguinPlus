@@ -51,7 +51,7 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           if [ -z "$RELEASE_KEYSTORE_BASE64" ] || [ -z "$STORE_PASSWORD" ] || [ -z "$KEY_PASSWORD" ]; then
-            echo "::error::Missing required release signing secrets. Add RELEASE_KEYSTORE_BASE64, STORE_PASSWORD, and KEY_PASSWORD in GitHub Repository Settings -> Secrets and variables -> Actions."
+            echo "::error::Missing required release signing secrets."
             exit 1
           fi
           printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > my-upload-key.jks
@@ -85,53 +85,8 @@ jobs:
           GOOGLE_APPS_SCRIPT_URL: ${{ secrets.GOOGLE_APPS_SCRIPT_URL }}
         run: |
           gradle assembleRelease bundleRelease --no-daemon --stacktrace
-          BUILD_CONFIG="$(find app/build/generated -type f -path '*/release/*' -name 'BuildConfig.java' | grep '/com/example/BuildConfig.java
-
-      - name: Clean Up Sensitive Build Files
-        if: always()
-        run: rm -f my-upload-key.jks debug.keystore .env
-
-      - name: Upload Release APK Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: PenguinPlus-Release-APK
-          path: app/build/outputs/apk/release/*.apk
-
-      - name: Upload Release AAB Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: PenguinPlus-Release-AAB
-          path: app/build/outputs/bundle/release/*.aab
-
-      - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v1.3.0
-          target_commitish: main
-          name: Penguin Plus+ Global Release v1.3.0
-          body: |
-            # Penguin Plus+ Global Release — v1.3.0
-
-            Updated global release of Penguin Plus+ for Android.
-
-            - Version 1.3.0 release
-            - Apps Script URL injection validated during CI
-            - Signed APK and AAB build
-            - Signed Android APK distribution
-            - Download and install on compatible Android devices
-
-            Thank you for using Penguin Plus+!
-          files: app/build/outputs/apk/release/*.apk
-          fail_on_unmatched_files: true
-          overwrite_files: true
-          make_latest: true
- | head -n 1 || true)"
-          if [ -z "$BUILD_CONFIG" ]; then
-            echo "::error::Release BuildConfig.java was not generated."
-            exit 1
-          fi
-          if ! grep -Fq -- "$GOOGLE_APPS_SCRIPT_URL" "$BUILD_CONFIG"; then
-            echo "::error::The release BuildConfig does not contain the configured Apps Script URL. Refusing to publish this APK."
+          if ! grep -R -Fq -- "$GOOGLE_APPS_SCRIPT_URL" app/build/generated; then
+            echo "::error::The release build did not embed the configured Apps Script URL. Refusing to publish."
             exit 1
           fi
           echo "::notice::Release APK backend URL injection verified."
@@ -166,8 +121,6 @@ jobs:
             - Version 1.3.0 release
             - Apps Script URL injection validated during CI
             - Signed APK and AAB build
-            - Signed Android APK distribution
-            - Download and install on compatible Android devices
 
             Thank you for using Penguin Plus+!
           files: app/build/outputs/apk/release/*.apk
