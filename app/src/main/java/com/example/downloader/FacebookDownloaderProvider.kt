@@ -56,8 +56,39 @@ class FacebookDownloaderProvider(
         if (!validation.isValid) {
             return Result.failure(IllegalStateException(validation.errorMessage ?: "Invalid Facebook link."))
         }
-        return runCatching {
+        val extracted = runCatching {
             ytDlpEngine.fetchMetadata(validation.normalizedUrl, platform, subCategory)
+        }
+        if (extracted.isSuccess) return extracted
+        val extractorError = extracted.exceptionOrNull()
+        if (extractorError is kotlinx.coroutines.CancellationException) throw extractorError
+
+        // Facebook sometimes rejects the extractor request with a server-side HTTP error.
+        // Try publicly exposed video streams, but never mistake an OG poster image for a video.
+        return runCatching {
+            val publicMeta = httpHelper.inspectPublicPage(validation.normalizedUrl, preferImage = false)
+            val videoCandidates = publicMeta.mediaCandidates.filter { it.mimeType.startsWith("video/") }
+            val first = videoCandidates.firstOrNull()
+                ?: throw (extractorError ?: IllegalStateException(
+                    "No public Facebook video stream was exposed. The post may require sign-in."
+                ))
+            ResolvedMediaMetadata(
+                title = publicMeta.title ?: "Facebook Video",
+                platform = platform,
+                subCategory = subCategory,
+                originalUrl = validation.normalizedUrl,
+                thumbnailUrl = publicMeta.thumbnailUrl,
+                directStreamUrl = first.url,
+                mimeType = first.mimeType,
+                mediaItems = videoCandidates.mapIndexed { index, candidate ->
+                    ResolvedMediaItem(
+                        title = "${publicMeta.title ?: "Facebook Video"} (${index + 1})",
+                        url = candidate.url,
+                        mimeType = candidate.mimeType,
+                        ext = httpHelper.extensionForMime(candidate.mimeType)
+                    )
+                }
+            )
         }
     }
 
@@ -95,8 +126,9 @@ class FacebookDownloaderProvider(
         if (ytdlErr is kotlinx.coroutines.CancellationException) throw ytdlErr
 
         val publicMeta = httpHelper.inspectPublicPage(validation.normalizedUrl, preferImage = false)
-        if (publicMeta.mediaCandidates.isNotEmpty()) {
-            val candidate = publicMeta.mediaCandidates.first()
+        val publicVideoCandidates = publicMeta.mediaCandidates.filter { it.mimeType.startsWith("video/") }
+        if (publicVideoCandidates.isNotEmpty()) {
+            val candidate = publicVideoCandidates.first()
             val ext = httpHelper.extensionForMime(candidate.mimeType)
             val artifact = httpHelper.downloadToFile(
                 mediaUrl = candidate.url,
