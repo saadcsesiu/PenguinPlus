@@ -104,12 +104,14 @@ jobs:
           fi
           APK="app/build/outputs/apk/release/app-release.apk"
           for ABI in arm64-v8a armeabi-v7a x86 x86_64; do
-            if ! unzip -l "$APK" | grep -q "lib/$ABI/libc++_shared.so"; then
-              echo "::error::Missing FFmpeg C++ runtime for ABI $ABI in release APK."
-              exit 1
-            fi
+            for LIB in libffmpeg.so libffprobe.so libffmpeg.zip.so libc++_shared.so; do
+              if ! unzip -l "$APK" | grep -q "lib/$ABI/$LIB"; then
+                echo "::error::Missing FFmpeg runtime file lib/$ABI/$LIB in release APK."
+                exit 1
+              fi
+            done
           done
-          echo "::notice::Release backend injection and FFmpeg native runtime packaging verified."
+          echo "::notice::Release backend injection and complete FFmpeg runtime packaging verified."
 
       - name: Clean Up Sensitive Build Files
         if: always()
