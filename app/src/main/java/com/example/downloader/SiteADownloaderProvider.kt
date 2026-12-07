@@ -599,8 +599,22 @@ class SiteADownloaderProvider(
             val ffmpegBin = File(nativeDir, "libffmpeg.so")
             val ffprobeBin = File(nativeDir, "libffprobe.so")
             val cxxRuntime = File(nativeDir, "libc++_shared.so")
-            // Do not launch native FFmpeg unless its required C++ runtime is present.
-            if (!ffmpegBin.isFile || !cxxRuntime.isFile) return null
+
+            // youtubedl-android 0.18.1 ships librubberband.so inside the extracted FFmpeg
+            // package, but that payload does not include its libc++_shared.so dependency.
+            // Keep a matching copy beside those package libraries so the child-process linker
+            // can resolve it through the FFmpeg package's usr/lib search path.
+            val ffmpegPackageLibDir = File(ffmpegDir, "usr/lib")
+            val packageCxxRuntime = File(ffmpegPackageLibDir, "libc++_shared.so")
+            if (cxxRuntime.isFile &&
+                (!packageCxxRuntime.isFile || packageCxxRuntime.length() != cxxRuntime.length())
+            ) {
+                ffmpegPackageLibDir.mkdirs()
+                cxxRuntime.copyTo(packageCxxRuntime, overwrite = true)
+            }
+
+            // Do not launch native FFmpeg unless its executable and required C++ runtime exist.
+            if (!ffmpegBin.isFile || !cxxRuntime.isFile || !packageCxxRuntime.isFile) return null
 
             VideoToMp4Engine.FfmpegPaths(
                 ffmpegBin = ffmpegBin,
