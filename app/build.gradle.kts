@@ -259,8 +259,8 @@ val computedBuildTimestampUtc = identityParts.getOrElse(1) { "1970-01-01T00:00:0
 val computedShortHash = identityParts.getOrElse(2) { "00000000" }.take(8)
 
 val appIdValue = "com.aistudio.penguinplus.dwnldr"
-val appVersionCode = 3
-val appVersionName = "1.2"
+val appVersionCode = 4
+val appVersionName = "1.3"
 
 android {
   namespace = "com.example"

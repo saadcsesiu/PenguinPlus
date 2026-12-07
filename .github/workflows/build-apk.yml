@@ -39,13 +39,10 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
-      - name: Prepare Debug Keystore & Verify Debug Build + Tests
+      - name: Run Unit Tests
         run: |
-          if [ -f debug.keystore.base64 ] && [ ! -f debug.keystore ]; then
-            tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore
-          fi
           : > .env
-          gradle testDebugUnitTest assembleDebug --no-daemon --stacktrace
+          gradle testDebugUnitTest --no-daemon --stacktrace
 
       - name: Prepare Release Keystore
         env:
@@ -59,21 +56,36 @@ jobs:
           fi
           printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > my-upload-key.jks
 
-      - name: Create .env from GitHub Secrets
+      - name: Create and Validate .env from GitHub Secrets
         env:
           GOOGLE_APPS_SCRIPT_URL: ${{ secrets.GOOGLE_APPS_SCRIPT_URL }}
         run: |
-          : > .env
-          if [ -n "$GOOGLE_APPS_SCRIPT_URL" ]; then
-            printf 'GOOGLE_APPS_SCRIPT_URL=%s\n' "$GOOGLE_APPS_SCRIPT_URL" >> .env
+          if [ -z "$GOOGLE_APPS_SCRIPT_URL" ]; then
+            echo "::error::GOOGLE_APPS_SCRIPT_URL secret is missing."
+            exit 1
           fi
+          case "$GOOGLE_APPS_SCRIPT_URL" in
+            https://*) ;;
+            *) echo "::error::GOOGLE_APPS_SCRIPT_URL must use HTTPS."; exit 1 ;;
+          esac
+          case "$GOOGLE_APPS_SCRIPT_URL" in
+            *YOUR_SCRIPT_ID_HERE*|*YOUR_DEPLOYED_URL_HERE*)
+              echo "::error::GOOGLE_APPS_SCRIPT_URL still contains a placeholder."
+              exit 1
+              ;;
+          esac
+          printf 'GOOGLE_APPS_SCRIPT_URL=%s\n' "$GOOGLE_APPS_SCRIPT_URL" > .env
+          echo "::notice::Apps Script URL secret validated without displaying its value."
 
-      - name: Build Signed Release APK & AAB
+      - name: Build Signed Release APK & AAB and Verify Backend Injection
         env:
           KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: gradle assembleRelease bundleRelease --no-daemon --stacktrace
+          GOOGLE_APPS_SCRIPT_URL: ${{ secrets.GOOGLE_APPS_SCRIPT_URL }}
+        run: |
+          gradle assembleRelease bundleRelease --no-daemon --stacktrace
+          BUILD_CONFIG="$(find app/build/generated -type f -path '*/release/*' -name 'BuildConfig.java' | grep '/com/example/BuildConfig.java
 
       - name: Clean Up Sensitive Build Files
         if: always()
@@ -94,15 +106,66 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.0
+          tag_name: v1.3.0
           target_commitish: main
-          name: Penguin Plus+ Global Release
+          name: Penguin Plus+ Global Release v1.3.0
           body: |
-            # Penguin Plus+ Global Release — v1.0.0
+            # Penguin Plus+ Global Release — v1.3.0
 
-            Initial global release of Penguin Plus+ for Android.
+            Updated global release of Penguin Plus+ for Android.
 
-            - First public release
+            - Version 1.3.0 release
+            - Apps Script URL injection validated during CI
+            - Signed APK and AAB build
+            - Signed Android APK distribution
+            - Download and install on compatible Android devices
+
+            Thank you for using Penguin Plus+!
+          files: app/build/outputs/apk/release/*.apk
+          fail_on_unmatched_files: true
+          overwrite_files: true
+          make_latest: true
+ | head -n 1 || true)"
+          if [ -z "$BUILD_CONFIG" ]; then
+            echo "::error::Release BuildConfig.java was not generated."
+            exit 1
+          fi
+          if ! grep -Fq -- "$GOOGLE_APPS_SCRIPT_URL" "$BUILD_CONFIG"; then
+            echo "::error::The release BuildConfig does not contain the configured Apps Script URL. Refusing to publish this APK."
+            exit 1
+          fi
+          echo "::notice::Release APK backend URL injection verified."
+
+      - name: Clean Up Sensitive Build Files
+        if: always()
+        run: rm -f my-upload-key.jks debug.keystore .env
+
+      - name: Upload Release APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PenguinPlus-Release-APK
+          path: app/build/outputs/apk/release/*.apk
+
+      - name: Upload Release AAB Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PenguinPlus-Release-AAB
+          path: app/build/outputs/bundle/release/*.aab
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.3.0
+          target_commitish: main
+          name: Penguin Plus+ Global Release v1.3.0
+          body: |
+            # Penguin Plus+ Global Release — v1.3.0
+
+            Updated global release of Penguin Plus+ for Android.
+
+            - Version 1.3.0 release
+            - Apps Script URL injection validated during CI
+            - Signed APK and AAB build
             - Signed Android APK distribution
             - Download and install on compatible Android devices
 
