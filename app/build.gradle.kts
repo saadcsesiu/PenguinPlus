@@ -384,7 +384,8 @@ val stageFfmpegCxxRuntime = tasks.register("stageFfmpegCxxRuntime") {
 
 android.sourceSets.getByName("main").jniLibs.srcDir(ffmpegCxxRuntimeJniDir)
 tasks.configureEach {
-  if (name.startsWith("merge") && name.endsWith("NativeLibs")) {
+  if (name.startsWith("merge") &&
+      (name.endsWith("JniLibFolders") || name.endsWith("NativeLibs"))) {
     dependsOn(stageFfmpegCxxRuntime)
   }
 }
