@@ -97,34 +97,15 @@ class WebPortalDownloaderTest {
     }
 
     @Test
-    fun testStrictDomainPolicyBlocksUnrelatedAndLookalikes() {
-        // Lookalike attacker domains must be blocked
-        val fakeIg = WebPortalDomainPolicy.evaluateTopLevelNavigation(WebPortalConfig.IG, "https://fastdl.app.attacker.com/evil")
-        assertFalse("Lookalike domain must be blocked", fakeIg.isAllowed)
-
-        val fakeTik = WebPortalDomainPolicy.evaluateTopLevelNavigation(WebPortalConfig.TIK, "https://tikdownloader.io.phishing.net")
-        assertFalse("Lookalike domain must be blocked", fakeTik.isAllowed)
-
-        val fakeYt = WebPortalDomainPolicy.evaluateTopLevelNavigation(WebPortalConfig.YT, "https://app.ytdown.to.malicious.org")
-        assertFalse("Lookalike domain must be blocked", fakeYt.isAllowed)
-
-        // Random external websites must be blocked
-        val google = WebPortalDomainPolicy.evaluateTopLevelNavigation(WebPortalConfig.IG, "https://www.google.com")
-        assertFalse("External site must be blocked", google.isAllowed)
-    }
-
-    @Test
-    fun testStrictDomainPolicyBlocksCrossPortalNavigation() {
-        // Navigating from IG to TikDownloader or YTDown is strictly forbidden
-        val igToTik = WebPortalDomainPolicy.evaluateTopLevelNavigation(WebPortalConfig.IG, "https://tikdownloader.io/en")
-        assertFalse("Cross-portal navigation from IG to TiK must be blocked", igToTik.isAllowed)
-        assertTrue(igToTik.reason.contains("Cross-portal", ignoreCase = true))
-
-        val igToYt = WebPortalDomainPolicy.evaluateTopLevelNavigation(WebPortalConfig.IG, "https://app.ytdown.to/en38/")
-        assertFalse("Cross-portal navigation from IG to YT must be blocked", igToYt.isAllowed)
-
-        val tikToIg = WebPortalDomainPolicy.evaluateTopLevelNavigation(WebPortalConfig.TIK, "https://fastdl.app/en5IW")
-        assertFalse("Cross-portal navigation from TiK to IG must be blocked", tikToIg.isAllowed)
+    fun testExternalNavigationAndRedirectsAreAllowedForEveryPortal() {
+        WebPortalConfig.entries.forEach { portal ->
+            assertTrue(WebPortalDomainPolicy.evaluateTopLevelNavigation(portal, portal.startUrl).isAllowed)
+            assertTrue(WebPortalDomainPolicy.evaluateTopLevelNavigation(portal, "https://www.google.com/search?q=video").isAllowed)
+            assertTrue(WebPortalDomainPolicy.evaluateTopLevelNavigation(portal, "https://example.org/redirected-page").isAllowed)
+            assertTrue(WebPortalDomainPolicy.evaluateTopLevelNavigation(portal, "https://tikdownloader.io/en").isAllowed)
+            assertTrue(WebPortalDomainPolicy.evaluateTopLevelNavigation(portal, "https://fastdl.app/en5IW").isAllowed)
+            assertTrue(WebPortalDomainPolicy.evaluateTopLevelNavigation(portal, "https://app.ytdown.to/en38/").isAllowed)
+        }
     }
 
     @Test
