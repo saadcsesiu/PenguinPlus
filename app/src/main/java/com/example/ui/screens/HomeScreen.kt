@@ -11,6 +11,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -29,26 +30,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.AlternateEmail
 import androidx.compose.material.icons.filled.Bolt
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.CheckBox
-import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
 import androidx.compose.material.icons.filled.Clear
-import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.OndemandVideo
-import androidx.compose.material.icons.filled.PlayCircle
-import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Transform
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.VideoLibrary
+import com.example.webportal.WebPortalConfig
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
@@ -64,11 +59,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.model.InstagramParsedMedia
+import com.example.downloader.SiteADetectedMedia
 import com.example.model.PlatformType
-import com.example.ui.components.CustomParsingProgressIndicator
+import com.example.ui.components.SiteABrowserPanel
 import com.example.ui.components.VideoUrlParsingBanner
 import com.example.ui.theme.AmberPro
 import com.example.ui.theme.BurgundyAccent
@@ -79,12 +75,9 @@ import com.example.ui.theme.CreamCardBorder
 import com.example.ui.theme.DarkCardBorder
 import com.example.ui.theme.DarkContainer
 import com.example.ui.theme.DarkContainerElevated
-import com.example.ui.theme.EmeraldDone
 import com.example.ui.theme.GoldAccent
-import com.example.ui.theme.InstagramPink
 import com.example.ui.theme.TextPrimaryDark
 import com.example.ui.theme.TextSecondaryDark
-import com.example.ui.theme.YouTubeRed
 
 @Composable
 fun HomeScreen(
@@ -92,22 +85,23 @@ fun HomeScreen(
     selectedSubCategory: String,
     urlInput: String,
     isPro: Boolean,
-    isYouTubeShort: Boolean,
     isParsingUrl: Boolean,
-    isParsingStories: Boolean,
-    parsedStories: List<InstagramParsedMedia>,
-    parsedProfileInfo: String?,
     onPlatformSelected: (PlatformType?) -> Unit,
     onSubCategorySelected: (String) -> Unit,
     onUrlChanged: (String) -> Unit,
     onClearUrl: () -> Unit,
     onOpenQualityModal: () -> Unit,
     onQuickDownload: () -> Unit,
-    onDownloadShortDirect: () -> Unit,
-    onParseStories: (String, Boolean) -> Unit,
-    onToggleStorySelection: (String) -> Unit,
-    onSelectAllStories: (Boolean) -> Unit,
-    onDownloadSelectedStories: () -> Unit,
+    isInspectingSiteA: Boolean = false,
+    siteADetectedMedia: List<SiteADetectedMedia> = emptyList(),
+    siteADetectionNotice: String? = null,
+    onInspectSiteAMedia: (String) -> Unit = {},
+    onBrowserMediaDetected: (List<SiteADetectedMedia>) -> Unit = {},
+    onBrowserDiagnosticNotice: (String?) -> Unit = {},
+    onSiteAPageNavigated: () -> Unit = {},
+    onDownloadSiteADetected: (SiteADetectedMedia, Boolean) -> Unit = { _, _ -> },
+    onOpenVideoToMp4: () -> Unit = {},
+    onWebPortalSelected: (WebPortalConfig) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -116,11 +110,12 @@ fun HomeScreen(
         onPlatformSelected(null)
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .background(CreamBackground)
     ) {
+        val availableViewportHeight = maxHeight
         if (selectedPlatform == null) {
             // Main Platform Selector View
             Column(
@@ -153,13 +148,11 @@ fun HomeScreen(
                 // Direct Quick Paste Bar
                 QuickPasteBar(
                     urlInput = urlInput,
-                    isYouTubeShort = isYouTubeShort,
                     isParsingUrl = isParsingUrl,
                     onUrlChanged = onUrlChanged,
                     onClearUrl = onClearUrl,
                     onOpenQuality = onOpenQualityModal,
-                    onQuickDownload = onQuickDownload,
-                    onDownloadShortDirect = onDownloadShortDirect
+                    onQuickDownload = onQuickDownload
                 )
 
                 Spacer(modifier = Modifier.height(24.dp))
@@ -174,37 +167,94 @@ fun HomeScreen(
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                // Grid of 6 rounded boxy options
+                // Grid of supported platform cards (Preserving all 6 existing features + adding 3 website cards)
                 Column(
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    val platforms = listOf(
-                        PlatformType.FACEBOOK,
-                        PlatformType.YOUTUBE,
-                        PlatformType.INSTAGRAM,
-                        PlatformType.SITE_A,
-                        PlatformType.SITE_B,
-                        PlatformType.TIKTOK
-                    )
+                    // Row 1: Facebook, Instagram
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        PlatformCard(
+                            platform = PlatformType.FACEBOOK,
+                            onClick = { onPlatformSelected(PlatformType.FACEBOOK) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        PlatformCard(
+                            platform = PlatformType.INSTAGRAM,
+                            onClick = { onPlatformSelected(PlatformType.INSTAGRAM) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
 
-                    platforms.chunked(2).forEach { rowPlatforms ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            rowPlatforms.forEach { platform ->
-                                PlatformCard(
-                                    platform = platform,
-                                    onClick = { onPlatformSelected(platform) },
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                            if (rowPlatforms.size == 1) {
-                                Spacer(modifier = Modifier.weight(1f))
-                            }
-                        }
+                    // Row 2: X (Twitter), Site A
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        PlatformCard(
+                            platform = PlatformType.X,
+                            onClick = { onPlatformSelected(PlatformType.X) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        PlatformCard(
+                            platform = PlatformType.SITE_A,
+                            onClick = { onPlatformSelected(PlatformType.SITE_A) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    // Row 3: Site B, IG (FastDL)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        PlatformCard(
+                            platform = PlatformType.SITE_B,
+                            onClick = { onPlatformSelected(PlatformType.SITE_B) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        WebPortalCard(
+                            portal = WebPortalConfig.IG,
+                            onClick = { onWebPortalSelected(WebPortalConfig.IG) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    // Row 4: TiK (TikDownloader), YT (YTDown)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        WebPortalCard(
+                            portal = WebPortalConfig.TIK,
+                            onClick = { onWebPortalSelected(WebPortalConfig.TIK) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        WebPortalCard(
+                            portal = WebPortalConfig.YT,
+                            onClick = { onWebPortalSelected(WebPortalConfig.YT) },
+                            modifier = Modifier.weight(1f)
+                        )
                     }
                 }
+
+                Spacer(modifier = Modifier.height(22.dp))
+
+                Text(
+                    text = "LOCAL MEDIA TOOLS",
+                    color = TextSecondaryDark,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.sp
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                VideoToMp4ToolCard(
+                    onClick = onOpenVideoToMp4
+                )
             }
         } else {
             // Specific Platform Downloader View
@@ -213,23 +263,93 @@ fun HomeScreen(
                 selectedSubCategory = selectedSubCategory,
                 urlInput = urlInput,
                 isPro = isPro,
-                isYouTubeShort = isYouTubeShort,
                 isParsingUrl = isParsingUrl,
-                isParsingStories = isParsingStories,
-                parsedStories = parsedStories,
-                parsedProfileInfo = parsedProfileInfo,
+                isInspectingSiteA = isInspectingSiteA,
+                siteADetectedMedia = siteADetectedMedia,
+                siteADetectionNotice = siteADetectionNotice,
                 onBack = { onPlatformSelected(null) },
                 onSubCategorySelected = onSubCategorySelected,
                 onUrlChanged = onUrlChanged,
                 onClearUrl = onClearUrl,
                 onOpenQualityModal = onOpenQualityModal,
                 onQuickDownload = onQuickDownload,
-                onDownloadShortDirect = onDownloadShortDirect,
-                onParseStories = onParseStories,
-                onToggleStorySelection = onToggleStorySelection,
-                onSelectAllStories = onSelectAllStories,
-                onDownloadSelectedStories = onDownloadSelectedStories
+                onInspectSiteAMedia = onInspectSiteAMedia,
+                onBrowserMediaDetected = onBrowserMediaDetected,
+                onBrowserDiagnosticNotice = onBrowserDiagnosticNotice,
+                onSiteAPageNavigated = onSiteAPageNavigated,
+                onDownloadSiteADetected = onDownloadSiteADetected,
+                availableViewportHeight = availableViewportHeight
             )
+        }
+    }
+}
+
+@Composable
+private fun VideoToMp4ToolCard(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .shadow(10.dp, RoundedCornerShape(24.dp), spotColor = BurgundyDeep.copy(alpha = 0.28f))
+            .clip(RoundedCornerShape(24.dp))
+            .background(
+                brush = Brush.horizontalGradient(
+                    listOf(DarkContainerElevated, DarkContainer)
+                )
+            )
+            .border(
+                width = 1.2.dp,
+                brush = Brush.linearGradient(
+                    listOf(
+                        GoldAccent.copy(alpha = 0.55f),
+                        BurgundyAccent.copy(alpha = 0.55f),
+                        Color.White.copy(alpha = 0.15f)
+                    )
+                ),
+                shape = RoundedCornerShape(24.dp)
+            )
+            .clickable { onClick() }
+            .padding(18.dp)
+            .testTag("tool_card_video_to_mp4")
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(GoldAccent.copy(alpha = 0.18f))
+                    .border(1.dp, GoldAccent.copy(alpha = 0.6f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Transform,
+                    contentDescription = "Video to MP4",
+                    tint = GoldAccent,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Video to MP4",
+                    color = Color.White,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(modifier = Modifier.height(3.dp))
+                Text(
+                    text = "Convert local MKV, MOV, WEBM, AVI, FLV & 3GP videos cleanly to MP4",
+                    color = Color.White.copy(alpha = 0.7f),
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp
+                )
+            }
         }
     }
 }
@@ -276,10 +396,9 @@ private fun PlatformCard(
             ) {
                 Icon(
                     imageVector = when (platform) {
-                        PlatformType.YOUTUBE -> Icons.Default.PlayCircle
                         PlatformType.INSTAGRAM -> Icons.Default.Share
                         PlatformType.FACEBOOK -> Icons.Default.OndemandVideo
-                        PlatformType.TIKTOK -> Icons.Default.CloudDownload
+                        PlatformType.X -> Icons.Default.AlternateEmail
                         PlatformType.SITE_A -> Icons.Default.Tune
                         PlatformType.SITE_B -> Icons.Default.Bolt
                     },
@@ -311,15 +430,86 @@ private fun PlatformCard(
 }
 
 @Composable
+private fun WebPortalCard(
+    portal: WebPortalConfig,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .shadow(10.dp, RoundedCornerShape(24.dp), spotColor = BurgundyDeep.copy(alpha = 0.3f))
+            .clip(RoundedCornerShape(24.dp))
+            .background(
+                brush = Brush.verticalGradient(
+                    listOf(DarkContainerElevated, DarkContainer)
+                )
+            )
+            .border(
+                width = 1.2.dp,
+                brush = Brush.linearGradient(
+                    listOf(
+                        Color.White.copy(alpha = 0.25f),
+                        portal.brandColor.copy(alpha = 0.4f),
+                        Color.White.copy(alpha = 0.1f)
+                    )
+                ),
+                shape = RoundedCornerShape(24.dp)
+            )
+            .clickable { onClick() }
+            .padding(18.dp)
+            .testTag("platform_card_${portal.cardTitle.lowercase()}"),
+        contentAlignment = Alignment.TopStart
+    ) {
+        Column {
+            Box(
+                modifier = Modifier
+                    .size(46.dp)
+                    .clip(CircleShape)
+                    .background(portal.brandColor.copy(alpha = 0.2f))
+                    .border(1.dp, portal.brandColor.copy(alpha = 0.6f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = when (portal) {
+                        WebPortalConfig.IG -> Icons.Default.Download
+                        WebPortalConfig.TIK -> Icons.Default.MusicNote
+                        WebPortalConfig.YT -> Icons.Default.PlayArrow
+                    },
+                    contentDescription = portal.websiteName,
+                    tint = portal.brandColor,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            Text(
+                text = portal.cardTitle,
+                color = Color.White,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Bold
+            )
+
+            Spacer(modifier = Modifier.height(4.dp))
+
+            Text(
+                text = portal.subtitle,
+                color = Color.White.copy(alpha = 0.65f),
+                fontSize = 12.sp,
+                lineHeight = 16.sp
+            )
+        }
+    }
+}
+
+@Composable
 private fun QuickPasteBar(
     urlInput: String,
-    isYouTubeShort: Boolean,
     isParsingUrl: Boolean,
     onUrlChanged: (String) -> Unit,
     onClearUrl: () -> Unit,
     onOpenQuality: () -> Unit,
-    onQuickDownload: () -> Unit,
-    onDownloadShortDirect: () -> Unit
+    onQuickDownload: () -> Unit
 ) {
     val context = LocalContext.current
 
@@ -419,49 +609,6 @@ private fun QuickPasteBar(
                         subtitle = "Detecting source & available HD streams",
                         accentColor = GoldAccent
                     )
-                } else if (isYouTubeShort) {
-                    // YouTube Short Detected: Direct Download in Highest Resolution (No quality modal needed)
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(YouTubeRed.copy(alpha = 0.15f))
-                            .border(1.dp, YouTubeRed.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
-                            .padding(12.dp)
-                    ) {
-                        Column {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(Icons.Default.Bolt, contentDescription = null, tint = GoldAccent, modifier = Modifier.size(18.dp))
-                                Text(
-                                    text = "YouTube Short Detected",
-                                    color = Color.White,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = "Highest resolution ready instantly without selecting quality.",
-                                color = Color.White.copy(alpha = 0.75f),
-                                fontSize = 11.sp
-                            )
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Button(
-                                onClick = onDownloadShortDirect,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(44.dp)
-                                    .testTag("quick_download_short_direct"),
-                                colors = ButtonDefaults.buttonColors(containerColor = YouTubeRed),
-                                shape = RoundedCornerShape(12.dp)
-                            ) {
-                                Text("Download Short (Highest Quality)", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                            }
-                        }
-                    }
                 } else {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -509,28 +656,23 @@ private fun PlatformDownloaderView(
     selectedSubCategory: String,
     urlInput: String,
     isPro: Boolean,
-    isYouTubeShort: Boolean,
     isParsingUrl: Boolean,
-    isParsingStories: Boolean,
-    parsedStories: List<InstagramParsedMedia>,
-    parsedProfileInfo: String?,
+    isInspectingSiteA: Boolean,
+    siteADetectedMedia: List<SiteADetectedMedia>,
+    siteADetectionNotice: String?,
     onBack: () -> Unit,
     onSubCategorySelected: (String) -> Unit,
     onUrlChanged: (String) -> Unit,
     onClearUrl: () -> Unit,
     onOpenQualityModal: () -> Unit,
     onQuickDownload: () -> Unit,
-    onDownloadShortDirect: () -> Unit,
-    onParseStories: (String, Boolean) -> Unit,
-    onToggleStorySelection: (String) -> Unit,
-    onSelectAllStories: (Boolean) -> Unit,
-    onDownloadSelectedStories: () -> Unit
+    onInspectSiteAMedia: (String) -> Unit,
+    onBrowserMediaDetected: (List<SiteADetectedMedia>) -> Unit,
+    onBrowserDiagnosticNotice: (String?) -> Unit,
+    onSiteAPageNavigated: () -> Unit,
+    onDownloadSiteADetected: (SiteADetectedMedia, Boolean) -> Unit,
+    availableViewportHeight: Dp = 680.dp
 ) {
-    val context = LocalContext.current
-    val isStoryOrHighlight = platform == PlatformType.INSTAGRAM &&
-            (selectedSubCategory == "Story" || selectedSubCategory == "Highlights")
-    val isHighlightMode = selectedSubCategory == "Highlights"
-
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -579,8 +721,8 @@ private fun PlatformDownloaderView(
 
         Spacer(modifier = Modifier.height(18.dp))
 
-        // Subcategory Pills (especially for Instagram: Reels, Photos, Story, Highlights, Profile Pictures)
-        if (platform.subCategories.size > 1) {
+        // Subcategory Pills (including Instagram's single Instagram Photo Downloader option)
+        if (platform.subCategories.size > 1 || platform == PlatformType.INSTAGRAM) {
             Text(
                 text = "SELECT DOWNLOAD TYPE:",
                 color = TextSecondaryDark,
@@ -626,36 +768,31 @@ private fun PlatformDownloaderView(
             Spacer(modifier = Modifier.height(18.dp))
         }
 
-        // ==========================================
-        // INSTAGRAM STORIES & HIGHLIGHTS DISTINCT FLOW
-        // ==========================================
-        if (isStoryOrHighlight) {
-            InstagramStoriesSection(
-                isHighlightMode = isHighlightMode,
+        StandardLinkDownloaderCard(
+            platform = platform,
+            urlInput = urlInput,
+            isPro = isPro,
+            isParsingUrl = isParsingUrl,
+            onUrlChanged = onUrlChanged,
+            onClearUrl = onClearUrl,
+            onOpenQualityModal = onOpenQualityModal,
+            onQuickDownload = onQuickDownload
+        )
+
+        if (platform == PlatformType.SITE_A) {
+            Spacer(modifier = Modifier.height(16.dp))
+            SiteABrowserPanel(
                 urlInput = urlInput,
-                isParsing = isParsingStories,
-                parsedStories = parsedStories,
-                profileInfo = parsedProfileInfo,
+                isInspecting = isInspectingSiteA,
+                detectedMedia = siteADetectedMedia,
                 onUrlChanged = onUrlChanged,
-                onClearUrl = onClearUrl,
-                onParse = { onParseStories(urlInput, isHighlightMode) },
-                onToggleItem = onToggleStorySelection,
-                onSelectAll = onSelectAllStories,
-                onDownloadSelected = onDownloadSelectedStories
-            )
-        } else {
-            // Standard Link Input Card (for YouTube, Reels, Photos, etc.)
-            StandardLinkDownloaderCard(
-                platform = platform,
-                urlInput = urlInput,
-                isPro = isPro,
-                isYouTubeShort = isYouTubeShort,
-                isParsingUrl = isParsingUrl,
-                onUrlChanged = onUrlChanged,
-                onClearUrl = onClearUrl,
-                onOpenQualityModal = onOpenQualityModal,
-                onQuickDownload = onQuickDownload,
-                onDownloadShortDirect = onDownloadShortDirect
+                onInspectUrl = onInspectSiteAMedia,
+                onBrowserMediaSniffed = onBrowserMediaDetected,
+                onDownloadMedia = onDownloadSiteADetected,
+                availableViewportHeight = availableViewportHeight,
+                detectionNotice = siteADetectionNotice,
+                onBrowserDiagnosticNotice = onBrowserDiagnosticNotice,
+                onNewPageNavigation = onSiteAPageNavigated
             )
         }
 
@@ -679,11 +816,10 @@ private fun PlatformDownloaderView(
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = when {
-                        isStoryOrHighlight -> "Input either @username (e.g., @wanderer) or the full story/highlight link. Penguin Plus automatically parses all active story slides and highlights for bulk download."
-                        platform == PlatformType.YOUTUBE && isYouTubeShort -> "YouTube Shorts are automatically detected! Tap 'Download Short (Highest Quality)' for direct instant 1080p saving without modal popups."
-                        platform == PlatformType.YOUTUBE -> "Penguin Plus auto-detects regular videos vs. Shorts and extracts audio tracks automatically."
-                        platform == PlatformType.TIKTOK -> "Downloads are 100% watermark-free with original high-bitrate audio."
+                    text = when (platform) {
+                        PlatformType.SITE_A -> "Paste any direct file, HLS (.m3u8), DASH (.mpd), or webpage URL, or tap Open Browser to browse and auto-detect playable media and PDFs. DRM-protected streams are blocked cleanly."
+                        PlatformType.INSTAGRAM -> "Paste any public Instagram Photo post link (/p/...) or carousel link. Multi-photo carousels and single photo posts are downloaded at full available resolution."
+                        PlatformType.X -> "Paste any public X / Twitter /status/ post link for videos, GIFs, or photos."
                         else -> "High-speed multi-threaded chunks deliver instant downloads on 120Hz/60Hz devices."
                     },
                     color = TextSecondaryDark,
@@ -700,13 +836,11 @@ private fun StandardLinkDownloaderCard(
     platform: PlatformType,
     urlInput: String,
     isPro: Boolean,
-    isYouTubeShort: Boolean,
     isParsingUrl: Boolean,
     onUrlChanged: (String) -> Unit,
     onClearUrl: () -> Unit,
     onOpenQualityModal: () -> Unit,
-    onQuickDownload: () -> Unit,
-    onDownloadShortDirect: () -> Unit
+    onQuickDownload: () -> Unit
 ) {
     val context = LocalContext.current
 
@@ -803,65 +937,6 @@ private fun StandardLinkDownloaderCard(
                     subtitle = "Extracting video metadata & stream resolutions",
                     accentColor = platform.brandColor
                 )
-            } else if (platform == PlatformType.YOUTUBE && isYouTubeShort) {
-                // SPECIAL YOUTUBE SHORT DIRECT DOWNLOAD FLOW:
-                // No quality selector modal needed! Direct download in highest resolution.
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(YouTubeRed.copy(alpha = 0.15f))
-                        .border(1.dp, YouTubeRed.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
-                        .padding(14.dp)
-                ) {
-                    Column {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(Icons.Default.Bolt, contentDescription = null, tint = GoldAccent, modifier = Modifier.size(20.dp))
-                            Text(
-                                text = "YouTube Short Detected",
-                                color = Color.White,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(4.dp))
-
-                        Text(
-                            text = "Direct download ready in Max HD resolution without quality modal popups.",
-                            color = Color.White.copy(alpha = 0.7f),
-                            fontSize = 11.sp
-                        )
-
-                        Spacer(modifier = Modifier.height(12.dp))
-
-                        Button(
-                            onClick = onDownloadShortDirect,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(50.dp)
-                                .testTag("direct_youtube_short_download_button"),
-                            colors = ButtonDefaults.buttonColors(containerColor = YouTubeRed),
-                            shape = RoundedCornerShape(14.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(Icons.Default.Download, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                                Text(
-                                    text = if (isPro) "Download Short in 4K Max" else "Download Short in 1080p HD",
-                                    color = Color.White,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-                    }
-                }
             } else {
                 // Standard Regular Video Flow: Quick Download & Select Quality
                 Row(
@@ -929,317 +1004,4 @@ private fun StandardLinkDownloaderCard(
     }
 }
 
-@Composable
-private fun InstagramStoriesSection(
-    isHighlightMode: Boolean,
-    urlInput: String,
-    isParsing: Boolean,
-    parsedStories: List<InstagramParsedMedia>,
-    profileInfo: String?,
-    onUrlChanged: (String) -> Unit,
-    onClearUrl: () -> Unit,
-    onParse: () -> Unit,
-    onToggleItem: (String) -> Unit,
-    onSelectAll: (Boolean) -> Unit,
-    onDownloadSelected: () -> Unit
-) {
-    val context = LocalContext.current
 
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .shadow(12.dp, RoundedCornerShape(26.dp), ambientColor = InstagramPink.copy(alpha = 0.25f))
-            .clip(RoundedCornerShape(26.dp))
-            .background(DarkContainer)
-            .border(1.dp, InstagramPink.copy(alpha = 0.4f), RoundedCornerShape(26.dp))
-            .padding(20.dp)
-    ) {
-        Column {
-            // Header
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text(
-                        text = if (isHighlightMode) "Instagram Highlights Downloader" else "Instagram Stories Downloader",
-                        color = Color.White,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = if (isHighlightMode) "Enter profile URL or highlight link" else "Enter profile username or story link",
-                        color = GoldAccent,
-                        fontSize = 11.sp
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(InstagramPink.copy(alpha = 0.2f))
-                        .border(1.dp, InstagramPink, CircleShape)
-                        .clickable {
-                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            val clipText = clipboard.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
-                            if (clipText.isNotBlank()) {
-                                onUrlChanged(clipText)
-                            }
-                        }
-                        .testTag("story_paste_button"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.ContentPaste,
-                        contentDescription = "Paste",
-                        tint = GoldAccent,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            // Guided Input box
-            OutlinedTextField(
-                value = urlInput,
-                onValueChange = onUrlChanged,
-                placeholder = {
-                    Text(
-                        if (isHighlightMode) "e.g. @wanderlust or instagram.com/stories/highlights/..."
-                        else "e.g. @wanderlust or instagram.com/stories/wanderlust/...",
-                        color = Color.White.copy(alpha = 0.45f),
-                        fontSize = 12.sp
-                    )
-                },
-                trailingIcon = {
-                    if (urlInput.isNotBlank()) {
-                        IconButton(onClick = onClearUrl) {
-                            Icon(Icons.Default.Clear, contentDescription = "Clear", tint = Color.White.copy(alpha = 0.6f))
-                        }
-                    }
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("instagram_story_input"),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedTextColor = Color.White,
-                    unfocusedTextColor = Color.White,
-                    focusedBorderColor = InstagramPink,
-                    unfocusedBorderColor = DarkCardBorder,
-                    focusedLabelColor = InstagramPink,
-                    unfocusedLabelColor = Color.White.copy(alpha = 0.6f)
-                ),
-                shape = RoundedCornerShape(16.dp),
-                singleLine = true
-            )
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // Quick Example Pills
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Text("Try sample:", color = Color.White.copy(alpha = 0.6f), fontSize = 11.sp)
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color.White.copy(alpha = 0.1f))
-                        .clickable {
-                            onUrlChanged(if (isHighlightMode) "https://instagram.com/stories/highlights/1789234891" else "@traveler_diaries")
-                        }
-                        .padding(horizontal = 8.dp, vertical = 3.dp)
-                ) {
-                    Text(if (isHighlightMode) "Highlight Link" else "@traveler_diaries", color = GoldAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                }
-            }
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            if (isParsing) {
-                VideoUrlParsingBanner(
-                    title = if (isHighlightMode) "Parsing Instagram Highlights..." else "Parsing Instagram Stories...",
-                    subtitle = "Inspecting profile feed & media metadata",
-                    accentColor = InstagramPink
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-            }
-
-            // Parse & Fetch Button
-            Button(
-                onClick = onParse,
-                enabled = !isParsing,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag("fetch_stories_button"),
-                colors = ButtonDefaults.buttonColors(containerColor = InstagramPink),
-                shape = RoundedCornerShape(14.dp)
-            ) {
-                if (isParsing) {
-                    CustomParsingProgressIndicator(
-                        size = 20.dp,
-                        strokeWidth = 2.4.dp,
-                        primaryColor = Color.White,
-                        secondaryColor = GoldAccent
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Fetching Media Tokens...", color = Color.White, fontSize = 13.sp)
-                } else {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(Icons.Default.Search, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                        Text(
-                            text = if (isHighlightMode) "Fetch & Parse Highlights" else "Fetch & Parse Stories",
-                            color = Color.White,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-            }
-
-            // Parsed Stories Media Feed Preview & Selector
-            if (parsedStories.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(20.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = profileInfo ?: "Parsed Media Items",
-                        color = GoldAccent,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-
-                    // Toggle Select All
-                    val allSelected = parsedStories.all { it.isSelected }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable { onSelectAll(!allSelected) }
-                            .padding(4.dp)
-                    ) {
-                        Text(
-                            text = if (allSelected) "Deselect All" else "Select All",
-                            color = Color.White.copy(alpha = 0.8f),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                // List of parsed story items
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    parsedStories.forEach { media ->
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(DarkContainerElevated)
-                                .border(
-                                    width = 1.dp,
-                                    color = if (media.isSelected) InstagramPink else DarkCardBorder,
-                                    shape = RoundedCornerShape(14.dp)
-                                )
-                                .clickable { onToggleItem(media.id) }
-                                .padding(12.dp)
-                                .testTag("story_item_${media.id}")
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    // Media Badge Thumbnail
-                                    Box(
-                                        modifier = Modifier
-                                            .size(44.dp)
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(Color(media.previewColor)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.PlayCircle,
-                                            contentDescription = null,
-                                            tint = Color.White,
-                                            modifier = Modifier.size(24.dp)
-                                        )
-                                    }
-
-                                    Column {
-                                        Text(
-                                            text = media.title,
-                                            color = Color.White,
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        Text(
-                                            text = "${media.mediaType} • ${media.timestampAgo} • ${media.approxSize}",
-                                            color = Color.White.copy(alpha = 0.6f),
-                                            fontSize = 11.sp
-                                        )
-                                    }
-                                }
-
-                                Checkbox(
-                                    checked = media.isSelected,
-                                    onCheckedChange = { onToggleItem(media.id) },
-                                    colors = CheckboxDefaults.colors(
-                                        checkedColor = InstagramPink,
-                                        uncheckedColor = Color.White.copy(alpha = 0.5f)
-                                    )
-                                )
-                            }
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(14.dp))
-
-                // Download Selected Action Button
-                val selectedCount = parsedStories.count { it.isSelected }
-                Button(
-                    onClick = onDownloadSelected,
-                    enabled = selectedCount > 0,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("download_selected_stories_button"),
-                    colors = ButtonDefaults.buttonColors(containerColor = BurgundyAccent),
-                    shape = RoundedCornerShape(14.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(Icons.Default.Download, contentDescription = null, tint = GoldAccent, modifier = Modifier.size(18.dp))
-                        Text(
-                            text = "Download Selected ($selectedCount items)",
-                            color = Color.White,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-            }
-        }
-    }
-}

@@ -6,8 +6,10 @@
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="sharedpref" path="penguin_plus_preferences.xml" />
+        <exclude domain="sharedpref" path="penguin_plus_downloads_store.xml" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="penguin_plus_preferences.xml" />
+        <exclude domain="sharedpref" path="penguin_plus_downloads_store.xml" />
     </device-transfer>
 </data-extraction-rules>

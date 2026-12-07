@@ -307,35 +307,69 @@ private fun ActiveDownloadCard(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Animated Smooth Progress Bar
-            LinearProgressIndicator(
-                progress = { animatedProgress },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(8.dp)
-                    .clip(RoundedCornerShape(4.dp)),
-                color = if (item.status == DownloadStatus.PAUSED) AmberPro else GoldAccent,
-                trackColor = Color.White.copy(alpha = 0.15f),
-                strokeCap = StrokeCap.Round
-            )
+            // Animated Smooth Progress Bar (indeterminate while resolving/preparing, determinate once bytes transfer)
+            if (item.status == DownloadStatus.PREPARING && item.progress <= 0f) {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(8.dp)
+                        .clip(RoundedCornerShape(4.dp)),
+                    color = GoldAccent,
+                    trackColor = Color.White.copy(alpha = 0.15f),
+                    strokeCap = StrokeCap.Round
+                )
+            } else {
+                LinearProgressIndicator(
+                    progress = { animatedProgress },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(8.dp)
+                        .clip(RoundedCornerShape(4.dp)),
+                    color = if (item.status == DownloadStatus.PAUSED) AmberPro else GoldAccent,
+                    trackColor = Color.White.copy(alpha = 0.15f),
+                    strokeCap = StrokeCap.Round
+                )
+            }
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Status Metrics: Percentage, Transferred Size, Speed, ETA
+            // Status Metrics: Stage/Percentage, Transferred Size, Speed, ETA
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val leftText = if (item.status == DownloadStatus.PREPARING) {
+                    val msg = item.statusMessage?.takeIf { it.isNotBlank() } ?: "Preparing stream..."
+                    if (item.progress > 0f) "$msg (${item.progressPercentage}%)" else msg
+                } else {
+                    "${item.progressPercentage}% (${item.downloadedFormatted} / ${item.totalFormatted})"
+                }
+                val rightText = when {
+                    item.status == DownloadStatus.PAUSED -> "Paused"
+                    item.status == DownloadStatus.PREPARING && (
+                        item.statusMessage?.contains("Retry", ignoreCase = true) == true ||
+                            item.statusMessage?.contains("Switching", ignoreCase = true) == true ||
+                            item.statusMessage?.contains("Resum", ignoreCase = true) == true ||
+                            item.statusMessage?.contains("Clearing", ignoreCase = true) == true
+                        ) -> "Retrying"
+                    item.status == DownloadStatus.PREPARING -> "Preparing"
+                    !item.statusMessage.isNullOrBlank() && item.statusMessage.contains("Converting", ignoreCase = true) -> "Converting"
+                    !item.statusMessage.isNullOrBlank() && item.statusMessage.contains("Remuxing", ignoreCase = true) -> "Remuxing"
+                    !item.statusMessage.isNullOrBlank() && item.statusMessage.contains("Merging", ignoreCase = true) -> "Merging"
+                    !item.statusMessage.isNullOrBlank() && item.statusMessage.contains("audio", ignoreCase = true) -> "Audio • ${item.speedFormatted}"
+                    else -> "${item.speedFormatted} • ${item.etaFormatted}"
+                }
+
                 Text(
-                    text = "${item.progressPercentage}% (${item.downloadedFormatted} / ${item.totalFormatted})",
+                    text = leftText,
                     color = Color.White.copy(alpha = 0.8f),
                     fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold
                 )
 
                 Text(
-                    text = if (item.status == DownloadStatus.PAUSED) "Paused" else "${item.speedFormatted} • ${item.etaFormatted}",
+                    text = rightText,
                     color = if (item.status == DownloadStatus.PAUSED) AmberPro else GoldAccent,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold

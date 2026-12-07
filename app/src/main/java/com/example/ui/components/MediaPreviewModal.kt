@@ -1,6 +1,8 @@
 package com.example.ui.components
 
 import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -46,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.example.model.DownloadItem
+import com.example.util.MediaStoreSaver
 import com.example.ui.theme.AmberPro
 import com.example.ui.theme.BurgundyAccent
 import com.example.ui.theme.BurgundyDeep
@@ -127,13 +130,30 @@ fun MediaPreviewModal(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
                     ) {
-                        // Play/Pause button
+                        // Play / Open in Gallery button
                         Box(
                             modifier = Modifier
                                 .size(56.dp)
                                 .clip(CircleShape)
                                 .background(GoldAccent)
-                                .clickable { isPlaying = !isPlaying }
+                                .clickable {
+                                    val savedUri = item.localUri
+                                    if (!savedUri.isNullOrBlank() && MediaStoreSaver.isUriAccessible(context, savedUri)) {
+                                        val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                                            setDataAndType(Uri.parse(savedUri), item.mimeType)
+                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                        }
+                                        runCatching {
+                                            context.startActivity(viewIntent)
+                                        }.onFailure {
+                                            Toast.makeText(context, "No media player app found", Toast.LENGTH_SHORT).show()
+                                        }
+                                    } else if (!savedUri.isNullOrBlank()) {
+                                        Toast.makeText(context, "Saved file is no longer accessible.", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        isPlaying = !isPlaying
+                                    }
+                                }
                                 .testTag("media_play_pause_button"),
                             contentAlignment = Alignment.Center
                         ) {
@@ -148,7 +168,11 @@ fun MediaPreviewModal(
                         Spacer(modifier = Modifier.height(10.dp))
 
                         Text(
-                            text = if (isPlaying) "Playing ${item.resolution.label}" else "Tap to Play",
+                            text = when {
+                                !item.localUri.isNullOrBlank() -> "Open in Gallery / Player"
+                                isPlaying -> "Playing ${item.resolution.label}"
+                                else -> "Tap to Play"
+                            },
                             color = Color.White,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold
@@ -165,7 +189,7 @@ fun MediaPreviewModal(
                             .padding(horizontal = 8.dp, vertical = 4.dp)
                     ) {
                         Text(
-                            text = item.resolution.label,
+                            text = item.verifiedResolutionLabel,
                             color = GoldAccent,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold
@@ -199,10 +223,19 @@ fun MediaPreviewModal(
                 Spacer(modifier = Modifier.height(4.dp))
 
                 Text(
-                    text = "${item.platform.title} • ${item.resolution.label} • ${item.totalFormatted}",
+                    text = "${item.platform.title} • ${item.verifiedResolutionLabel} • ${item.totalFormatted}",
                     color = Color.White.copy(alpha = 0.6f),
                     fontSize = 12.sp
                 )
+
+                if (!item.resolutionNote.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = item.resolutionNote,
+                        color = AmberPro,
+                        fontSize = 11.sp
+                    )
+                }
 
                 Spacer(modifier = Modifier.height(18.dp))
 
@@ -213,12 +246,17 @@ fun MediaPreviewModal(
                 ) {
                     Button(
                         onClick = {
-                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(Intent.EXTRA_SUBJECT, item.title)
-                                putExtra(Intent.EXTRA_TEXT, "Downloaded via Penguin Plus: ${item.originalUrl}")
+                            val savedUri = item.localUri
+                            if (!savedUri.isNullOrBlank() && MediaStoreSaver.isUriAccessible(context, savedUri)) {
+                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = item.mimeType
+                                    putExtra(Intent.EXTRA_STREAM, Uri.parse(savedUri))
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                                context.startActivity(Intent.createChooser(shareIntent, "Share Download"))
+                            } else {
+                                Toast.makeText(context, "Saved file is unavailable on device.", Toast.LENGTH_SHORT).show()
                             }
-                            context.startActivity(Intent.createChooser(shareIntent, "Share Download"))
                         },
                         modifier = Modifier
                             .weight(1f)

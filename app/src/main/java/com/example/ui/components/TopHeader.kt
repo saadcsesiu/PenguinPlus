@@ -41,7 +41,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.example.BuildConfig
 import com.example.model.SubscriptionState
+import com.example.util.BuildIdentityInspector
 import com.example.ui.theme.AmberPro
 import com.example.ui.theme.BurgundyAccent
 import com.example.ui.theme.BurgundyDeep
@@ -53,6 +55,7 @@ import com.example.ui.theme.GoldAccent
 fun TopHeader(
     subscriptionState: SubscriptionState,
     onProBadgeClick: () -> Unit,
+    onDebugBuildClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -156,13 +159,22 @@ fun TopHeader(
                 }
             }
 
-            // Right: App Name "Penguin Plus" in Dark Purplish Red aesthetic banner + script tools icon
+            // Right: App Name "Penguin Plus" in Dark Purplish Red aesthetic banner
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Column(
-                    horizontalAlignment = Alignment.End
+                    horizontalAlignment = Alignment.End,
+                    modifier = if (BuildConfig.DEBUG) {
+                        Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onDebugBuildClick() }
+                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                            .testTag("debug_build_badge")
+                    } else {
+                        Modifier
+                    }
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically
@@ -189,6 +201,16 @@ fun TopHeader(
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Medium
                     )
+                    if (BuildConfig.DEBUG) {
+                        val snapshot = BuildIdentityInspector.inspect(context)
+                        Text(
+                            text = "DBG ${snapshot.shortBadgeLabel}",
+                            color = GoldAccent.copy(alpha = 0.85f),
+                            fontSize = 9.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
             }
         }

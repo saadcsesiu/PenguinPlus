@@ -118,6 +118,44 @@ class BackendService(private val userPreferences: UserPreferences) {
         }
     }
 
+    suspend fun fetchXPostMedia(tweetId: String): Result<String> = withContext(Dispatchers.IO) {
+        if (!userPreferences.isBackendConfigured()) {
+            return@withContext Result.failure(
+                IllegalStateException("X API v2 backend proxy is not configured.")
+            )
+        }
+        if (!Regex("""^\d{5,25}$""").matches(tweetId)) {
+            return@withContext Result.failure(IllegalArgumentException("Invalid X post ID."))
+        }
+        val targetUrl = userPreferences.appsScriptUrl
+        try {
+            val payload = JSONObject().apply {
+                put("action", "x_tweet_media")
+                put("tweetId", tweetId)
+            }
+            val request = Request.Builder()
+                .url(targetUrl)
+                .post(payload.toString().toRequestBody(jsonMediaType))
+                .build()
+            client.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    return@withContext Result.failure(
+                        IllegalStateException("X API backend proxy returned HTTP ${response.code}.")
+                    )
+                }
+                val json = JSONObject(body)
+                if (json.optString("status") == "error") {
+                    Result.failure(IllegalStateException(json.optString("message", "X API lookup failed.")))
+                } else {
+                    Result.success(body)
+                }
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     companion object {
         const val GOOGLE_APPS_SCRIPT_SAMPLE_CODE = """
 // ==============================================================
@@ -141,7 +179,25 @@ function doPost(e) {
     
     var data = JSON.parse(e.postData.contents);
     var action = String(data.action || "").trim();
-    
+
+    if (action === "x_tweet_media") {
+      var tweetId = String(data.tweetId || "").trim();
+      if (!/^\d{5,25}$/.test(tweetId)) {
+        return createJsonResponse({ status: "error", message: "Invalid X post ID." }, 400);
+      }
+      var xToken = String(PropertiesService.getScriptProperties().getProperty("X_BEARER_TOKEN") || "").trim();
+      if (!xToken) {
+        return createJsonResponse({ status: "error", message: "X_BEARER_TOKEN is not configured on backend." }, 503);
+      }
+      var apiUrl = "https://api.x.com/2/tweets/" + tweetId + "?expansions=attachments.media_keys&media.fields=variants,url,type,duration_ms,height,width,preview_image_url";
+      var xRes = UrlFetchApp.fetch(apiUrl, {
+        method: "get",
+        headers: { "Authorization": "Bearer " + xToken },
+        muteHttpExceptions: true
+      });
+      return ContentService.createTextOutput(xRes.getContentText()).setMimeType(ContentService.MimeType.JSON);
+    }
+
     if (action !== "payment_submission" && action !== "secret_upgrade") {
       return createJsonResponse({
         status: "error",

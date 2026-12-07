@@ -2,6 +2,7 @@ package com.example.model
 
 enum class DownloadStatus {
     QUEUED,
+    PREPARING,
     DOWNLOADING,
     PAUSED,
     COMPLETED,
@@ -36,11 +37,24 @@ data class DownloadItem(
     val etaSeconds: Int = 0,
     val thumbnailPlaceholderColor: Long = 0xFF4A1525,
     val localFileName: String = "video_${System.currentTimeMillis()}.mp4",
+    val localUri: String? = null,
+    val mimeType: String = "video/mp4",
     val fileSizeBytes: Long = 1024L * 1024L * 65L,
     val durationSeconds: Int = 180,
     val createdAtMillis: Long = System.currentTimeMillis(),
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val actualWidth: Int = 0,
+    val actualHeight: Int = 0,
+    val resolutionNote: String? = null,
+    val statusMessage: String? = null
 ) {
+    val verifiedResolutionLabel: String
+        get() = if (actualWidth > 0 && actualHeight > 0) {
+            "${resolution.label} (${actualWidth}×${actualHeight})"
+        } else {
+            resolution.label
+        }
+
     val progressPercentage: Int
         get() = (progress * 100).toInt().coerceIn(0, 100)
 

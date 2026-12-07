@@ -48,15 +48,28 @@ class NotificationHelper(private val context: Context) {
         }
     }
 
-    fun showDownloadProgress(item: DownloadItem) {
+    fun showDownloadProgress(item: DownloadItem, sourceTag: String? = null) {
         if (!hasNotificationPermission()) return
 
         val notificationId = item.id.hashCode()
+        val source = sourceTag ?: if (item.subCategory in setOf("IG", "TiK", "YT")) item.subCategory else null
+        val titleText = if (source != null) {
+            "Penguin Plus+ • $source: ${item.localFileName.ifBlank { item.title }}"
+        } else {
+            "Penguin Plus+: ${item.title}"
+        }
+        val isPreparing = item.status == DownloadStatus.PREPARING && item.progress <= 0f
+        val contentText = when {
+            isPreparing -> item.statusMessage ?: "Preparing stream..."
+            item.status == DownloadStatus.PREPARING ->
+                "${item.statusMessage ?: "Retrying stream..."} (${item.progressPercentage}%)"
+            else -> "${item.progressPercentage}% • ${item.speedFormatted} • ${item.etaFormatted}"
+        }
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle("Penguin Plus: ${item.title}")
-            .setContentText("${item.progressPercentage}% • ${item.speedFormatted} • ${item.etaFormatted}")
-            .setProgress(100, item.progressPercentage, false)
+            .setContentTitle(titleText)
+            .setContentText(contentText)
+            .setProgress(if (isPreparing) 0 else 100, if (isPreparing) 0 else item.progressPercentage, isPreparing)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
@@ -67,14 +80,26 @@ class NotificationHelper(private val context: Context) {
         }
     }
 
-    fun showDownloadCompleted(item: DownloadItem) {
+    fun showDownloadCompleted(item: DownloadItem, sourceTag: String? = null) {
         if (!hasNotificationPermission()) return
 
         val notificationId = item.id.hashCode()
+        val source = sourceTag ?: if (item.subCategory in setOf("IG", "TiK", "YT")) item.subCategory else null
+        val titleText = if (source != null) {
+            "Penguin Plus+ • $source: Download Complete"
+        } else {
+            "Done: ${item.title}"
+        }
+        val fileLabel = item.localFileName.takeIf { it.isNotBlank() } ?: item.title
+        val detailText = if (source != null) {
+            "$fileLabel (${item.totalFormatted})"
+        } else {
+            "Downloaded in ${item.resolution.label} (${item.totalFormatted})"
+        }
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
-            .setContentTitle("Done: ${item.title}")
-            .setContentText("Downloaded in ${item.resolution.label} (${item.totalFormatted})")
+            .setContentTitle(titleText)
+            .setContentText(detailText)
             .setProgress(0, 0, false)
             .setOngoing(false)
             .setAutoCancel(true)
@@ -86,14 +111,21 @@ class NotificationHelper(private val context: Context) {
         }
     }
 
-    fun showDownloadFailed(item: DownloadItem, reason: String) {
+    fun showDownloadFailed(item: DownloadItem, reason: String, sourceTag: String? = null) {
         if (!hasNotificationPermission()) return
 
         val notificationId = item.id.hashCode()
+        val source = sourceTag ?: if (item.subCategory in setOf("IG", "TiK", "YT")) item.subCategory else null
+        val titleText = if (source != null) {
+            "Penguin Plus+ • $source: Download Failed"
+        } else {
+            "Sorry bro: ${item.title}"
+        }
+        val fileLabel = item.localFileName.takeIf { it.isNotBlank() } ?: item.title
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_notify_error)
-            .setContentTitle("Sorry bro: ${item.title}")
-            .setContentText("Failed: $reason")
+            .setContentTitle(titleText)
+            .setContentText("$fileLabel • Failed: $reason")
             .setProgress(0, 0, false)
             .setOngoing(false)
             .setAutoCancel(true)

@@ -1,0 +1,23 @@
+Phase 6 Final Repair Baseline Checkpoint
+Created: 2026-12-05
+Pre-edit Verified Build Identity: penguin-1.2-c3-debug-e7b3d4a6
+Pre-edit Source Identity: src-e7b3d4a670d2
+Pre-edit APK SHA-256: 5d98dd241387dd59b005da622f0a3426409d8c29b8653cc28d305769719c3b28
+Related Prior Checkpoints Preserved:
+- /.checkpoints/phase3b_baseline
+- /.checkpoints/phase3c_baseline
+- /.checkpoints/phase3e_baseline
+- /.checkpoints/phase4_long_video_baseline
+- /.checkpoints/phase5_downloader_replacement_baseline
+
+Backed-up files in this checkpoint:
+- app/src/main/java/com/example/downloader/youtube/SealYouTubeVideoDownloader.kt
+- app/src/main/java/com/example/downloader/YouTubeDownloaderProvider.kt
+- app/src/main/java/com/example/downloader/YtDlpEngine.kt
+- app/src/main/java/com/example/downloader/HttpMediaHelper.kt
+- app/src/main/java/com/example/downloader/InstagramVideoDownloader.kt
+- app/src/main/java/com/example/downloader/DownloaderExceptions.kt
+- app/src/main/java/com/example/data/DownloadRepository.kt
+- app/src/main/java/com/example/viewmodel/MainViewModel.kt
+- app/src/test/java/com/example/Phase4YouTubeLongVideoEngineTest.kt
+- app/src/test/java/com/example/Phase2PipelineRepairTest.kt

@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">Penguin Plus</string>
+    <string name="powered_by_sonnet">powered by Sonnet</string>
 </resources>

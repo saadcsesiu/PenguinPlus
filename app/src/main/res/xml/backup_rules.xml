@@ -7,4 +7,5 @@
 -->
 <full-backup-content>
     <exclude domain="sharedpref" path="penguin_plus_preferences.xml" />
+    <exclude domain="sharedpref" path="penguin_plus_downloads_store.xml" />
 </full-backup-content>

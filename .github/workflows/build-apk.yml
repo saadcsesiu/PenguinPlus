@@ -39,6 +39,14 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
+      - name: Prepare Debug Keystore & Verify Debug Build + Tests
+        run: |
+          if [ -f debug.keystore.base64 ] && [ ! -f debug.keystore ]; then
+            tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore
+          fi
+          : > .env
+          gradle testDebugUnitTest assembleDebug --no-daemon --stacktrace
+
       - name: Prepare Release Keystore
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
@@ -69,7 +77,7 @@ jobs:
 
       - name: Clean Up Sensitive Build Files
         if: always()
-        run: rm -f my-upload-key.jks .env
+        run: rm -f my-upload-key.jks debug.keystore .env
 
       - name: Upload Release APK Artifact
         uses: actions/upload-artifact@v4

@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -54,9 +55,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.widget.Toast
 import com.example.model.DownloadHistoryItem
 import com.example.model.DownloadItem
 import com.example.model.VideoResolution
+import com.example.util.MediaStoreSaver
 import com.example.ui.theme.AmberPro
 import com.example.ui.theme.BurgundyAccent
 import com.example.ui.theme.BurgundyDeep
@@ -97,8 +100,8 @@ fun DownloadsScreen(
     val filteredCompletedList = when (filterTab) {
         "4K Ultra" -> completedDownloads.filter { it.resolution == VideoResolution.RES_4K }
         "1080p HD" -> completedDownloads.filter { it.resolution == VideoResolution.RES_1080P }
-        "Reels & Shorts" -> completedDownloads.filter {
-            it.subCategory.contains("Reel", ignoreCase = true) || it.subCategory.contains("Short", ignoreCase = true)
+        "Reels" -> completedDownloads.filter {
+            it.subCategory.contains("Reel", ignoreCase = true)
         }
         else -> completedDownloads
     }
@@ -217,7 +220,7 @@ fun DownloadsScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 contentPadding = PaddingValues(end = 8.dp)
                             ) {
-                                val tabs = listOf("All", "4K Ultra", "1080p HD", "Reels & Shorts")
+                                val tabs = listOf("All", "4K Ultra", "1080p HD", "Reels")
                                 items(tabs) { tab ->
                                     val isSelected = tab == filterTab
                                     Box(
@@ -247,12 +250,17 @@ fun DownloadsScreen(
                                 item = item,
                                 onClick = { onItemClick(item) },
                                 onShare = {
-                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                        type = "text/plain"
-                                        putExtra(Intent.EXTRA_SUBJECT, item.title)
-                                        putExtra(Intent.EXTRA_TEXT, "Downloaded via Penguin Plus: ${item.originalUrl}")
+                                    val savedUri = item.localUri
+                                    if (!savedUri.isNullOrBlank() && MediaStoreSaver.isUriAccessible(context, savedUri)) {
+                                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                            type = item.mimeType
+                                            putExtra(Intent.EXTRA_STREAM, Uri.parse(savedUri))
+                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                        }
+                                        context.startActivity(Intent.createChooser(shareIntent, "Share Media"))
+                                    } else {
+                                        Toast.makeText(context, "Downloaded file is unavailable on device.", Toast.LENGTH_SHORT).show()
                                     }
-                                    context.startActivity(Intent.createChooser(shareIntent, "Share Video"))
                                 },
                                 onDelete = { onDeleteCompleted(item.id) }
                             )
@@ -433,7 +441,7 @@ private fun DownloadHistoryCard(
                     )
 
                     Text(
-                        text = item.resolution.label,
+                        text = item.verifiedResolutionLabel,
                         color = GoldAccent,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold
@@ -486,6 +494,13 @@ private fun DownloadHistoryCard(
                 Text(
                     text = "Reason: ${item.errorMessage}",
                     color = CoralError.copy(alpha = 0.85f),
+                    fontSize = 11.sp
+                )
+            } else if (!item.resolutionNote.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = item.resolutionNote,
+                    color = GoldAccent.copy(alpha = 0.85f),
                     fontSize = 11.sp
                 )
             }
@@ -649,6 +664,14 @@ private fun CompletedDownloadCard(
                         color = Color.White.copy(alpha = 0.6f),
                         fontSize = 11.sp
                     )
+                    if (item.actualWidth > 0 && item.actualHeight > 0) {
+                        Text(
+                            text = "• ${item.actualWidth}×${item.actualHeight}",
+                            color = GoldAccent.copy(alpha = 0.9f),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(2.dp))
@@ -661,11 +684,26 @@ private fun CompletedDownloadCard(
                     maxLines = 1
                 )
 
+                if (!item.resolutionNote.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = item.resolutionNote,
+                        color = AmberPro.copy(alpha = 0.9f),
+                        fontSize = 10.sp,
+                        maxLines = 2
+                    )
+                }
+
                 Spacer(modifier = Modifier.height(4.dp))
 
                 Text(
-                    text = "Tap to watch preview & playback",
-                    color = GoldAccent.copy(alpha = 0.8f),
+                    text = if (!item.localUri.isNullOrBlank()) {
+                        val folder = MediaStoreSaver.folderDisplayName(item.mimeType)
+                        "Saved in Gallery • $folder"
+                    } else {
+                        "Tap to watch preview & playback"
+                    },
+                    color = GoldAccent.copy(alpha = 0.85f),
                     fontSize = 11.sp
                 )
             }

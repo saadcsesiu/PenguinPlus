@@ -11,6 +11,7 @@ val CreamCardBorder = Color(0xFFE8E2D6)
 val BurgundyHeader = Color(0xFF4A1525)
 val BurgundyDeep = Color(0xFF380E1B)
 val BurgundyAccent = Color(0xFF6B1D35)
+val BurgundySecondary = Color(0xFF5C1D35)
 val BurgundyLight = Color(0xFF8C2847)
 
 // Dark-Themed Containers with Crisp White Borders
@@ -30,13 +31,11 @@ val CoralError = Color(0xFFEF4444)
 val BlueInfo = Color(0xFF3B82F6)
 
 // Platform Branding Colors
-val YouTubeRed = Color(0xFFFF0000)
 val InstagramPink = Color(0xFFE1306C)
 val FacebookBlue = Color(0xFF1877F2)
-val TikTokCyan = Color(0xFF00F2FE)
-val TikTokPink = Color(0xFFFE2C55)
 val SiteAPurple = Color(0xFF8B5CF6)
 val SiteBTeal = Color(0xFF14B8A6)
+val XBlue = Color(0xFF1D9BF0)
 
 // Standard Text and Elements
 val TextPrimaryDark = Color(0xFF191316)

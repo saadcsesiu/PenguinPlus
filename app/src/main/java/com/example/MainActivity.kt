@@ -12,11 +12,16 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.ui.components.DebugBuildDiagnosticsDialog
 import com.example.ui.components.FloatingLiquidDock
 import com.example.ui.components.InAppToastBanner
+import com.example.ui.components.LaunchSplashPopup
 import com.example.ui.components.MediaPreviewModal
 import com.example.ui.components.QualitySelectorModal
 import com.example.ui.components.SecretUpgradeDialog
@@ -25,6 +30,8 @@ import com.example.ui.components.TopHeader
 import com.example.ui.screens.DownloadsScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.ProgressScreen
+import com.example.ui.screens.VideoToMp4Screen
+import com.example.ui.screens.WebPortalDownloaderScreen
 import com.example.ui.theme.CreamBackground
 import com.example.ui.theme.MyApplicationTheme
 import com.example.viewmodel.AppTab
@@ -55,9 +62,6 @@ fun PenguinPlusApp(viewModel: MainViewModel = viewModel()) {
     val urlInput by viewModel.urlInput.collectAsState()
 
     val isParsingUrl by viewModel.isParsingUrl.collectAsState()
-    val isParsingStories by viewModel.isParsingStories.collectAsState()
-    val parsedStories by viewModel.parsedStories.collectAsState()
-    val parsedProfileInfo by viewModel.parsedProfileInfo.collectAsState()
 
     val showQualityModal by viewModel.showQualityModal.collectAsState()
     val showSubscriptionModal by viewModel.showSubscriptionModal.collectAsState()
@@ -69,15 +73,26 @@ fun PenguinPlusApp(viewModel: MainViewModel = viewModel()) {
     val paymentFeedbackMessage by viewModel.paymentFeedbackMessage.collectAsState()
     val isVerifyingSecret by viewModel.isVerifyingSecret.collectAsState()
     val secretUpgradeError by viewModel.secretUpgradeError.collectAsState()
+    val isInspectingSiteA by viewModel.isInspectingSiteA.collectAsState()
+    val siteADetectedMedia by viewModel.siteADetectedMedia.collectAsState()
+    val siteADetectionNotice by viewModel.siteADetectionNotice.collectAsState()
+    val showVideoToMp4 by viewModel.showVideoToMp4.collectAsState()
+    val videoConversionState by viewModel.videoConversionState.collectAsState()
+    val activeWebPortal by viewModel.activeWebPortal.collectAsState()
+    var showLaunchSplash by rememberSaveable { mutableStateOf(true) }
+    var showDebugDiagnostics by rememberSaveable { mutableStateOf(false) }
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         containerColor = CreamBackground,
         topBar = {
-            TopHeader(
-                subscriptionState = subscriptionState,
-                onProBadgeClick = { viewModel.openSubscriptionModal() }
-            )
+            if (activeWebPortal == null) {
+                TopHeader(
+                    subscriptionState = subscriptionState,
+                    onProBadgeClick = { viewModel.openSubscriptionModal() },
+                    onDebugBuildClick = { if (BuildConfig.DEBUG) showDebugDiagnostics = true }
+                )
+            }
         }
     ) { innerPadding ->
         Box(
@@ -88,30 +103,50 @@ fun PenguinPlusApp(viewModel: MainViewModel = viewModel()) {
         ) {
             when (currentTab) {
                 AppTab.HOME -> {
-                    HomeScreen(
-                        selectedPlatform = selectedPlatform,
-                        selectedSubCategory = selectedSubCategory,
-                        urlInput = urlInput,
-                        isPro = subscriptionState.isPro,
-                        isYouTubeShort = viewModel.isYouTubeShort(),
-                        isParsingUrl = isParsingUrl,
-                        isParsingStories = isParsingStories,
-                        parsedStories = parsedStories,
-                        parsedProfileInfo = parsedProfileInfo,
-                        onPlatformSelected = { viewModel.selectPlatform(it) },
-                        onSubCategorySelected = { viewModel.selectSubCategory(it) },
-                        onUrlChanged = { viewModel.onUrlChanged(it) },
-                        onClearUrl = { viewModel.clearUrl() },
-                        onOpenQualityModal = { viewModel.openQualitySelector() },
-                        onQuickDownload = { viewModel.triggerQuickDownload() },
-                        onDownloadShortDirect = { viewModel.downloadYouTubeShortDirect() },
-                        onParseStories = { input, isHighlight ->
-                            viewModel.parseInstagramStoriesOrHighlights(input, isHighlight)
-                        },
-                        onToggleStorySelection = { viewModel.toggleStorySelection(it) },
-                        onSelectAllStories = { viewModel.selectAllStories(it) },
-                        onDownloadSelectedStories = { viewModel.downloadSelectedStories() }
-                    )
+                    if (activeWebPortal != null) {
+                        WebPortalDownloaderScreen(
+                            portal = activeWebPortal!!,
+                            onExit = { viewModel.closeWebPortal() },
+                            onDownloadRequested = { portal, url, ua, cd, mime, cookies, referer ->
+                                viewModel.startWebPortalDownload(portal, url, ua, cd, mime, cookies, referer)
+                            }
+                        )
+                    } else if (showVideoToMp4) {
+                        VideoToMp4Screen(
+                            state = videoConversionState,
+                            onBack = { viewModel.closeVideoToMp4() },
+                            onVideoPicked = { viewModel.inspectVideoForMp4(it) },
+                            onStartConversion = { viewModel.startVideoToMp4Conversion() },
+                            onCancelConversion = { viewModel.cancelVideoToMp4Conversion() },
+                            onSaveToGallery = { viewModel.saveConvertedVideoToGallery() }
+                        )
+                    } else {
+                        HomeScreen(
+                            selectedPlatform = selectedPlatform,
+                            selectedSubCategory = selectedSubCategory,
+                            urlInput = urlInput,
+                            isPro = subscriptionState.isPro,
+                            isParsingUrl = isParsingUrl,
+                            onPlatformSelected = { viewModel.selectPlatform(it) },
+                            onSubCategorySelected = { viewModel.selectSubCategory(it) },
+                            onUrlChanged = { viewModel.onUrlChanged(it) },
+                            onClearUrl = { viewModel.clearUrl() },
+                            onOpenQualityModal = { viewModel.openQualitySelector() },
+                            onQuickDownload = { viewModel.triggerQuickDownload() },
+                            isInspectingSiteA = isInspectingSiteA,
+                            siteADetectedMedia = siteADetectedMedia,
+                            siteADetectionNotice = siteADetectionNotice,
+                            onInspectSiteAMedia = { viewModel.inspectSiteAMedia(it) },
+                            onBrowserMediaDetected = { viewModel.addBrowserDetectedMedia(it) },
+                            onBrowserDiagnosticNotice = { viewModel.onSiteABrowserNotice(it) },
+                            onSiteAPageNavigated = { viewModel.onSiteAPageNavigated() },
+                            onDownloadSiteADetected = { media, convertToMp4 ->
+                                viewModel.downloadSiteADetectedMedia(media, convertToMp4)
+                            },
+                            onOpenVideoToMp4 = { viewModel.openVideoToMp4() },
+                            onWebPortalSelected = { viewModel.openWebPortal(it) }
+                        )
+                    }
                 }
 
                 AppTab.PROGRESS -> {
@@ -144,14 +179,16 @@ fun PenguinPlusApp(viewModel: MainViewModel = viewModel()) {
                 modifier = Modifier.align(Alignment.BottomCenter)
             )
 
-            // Floating Liquid Dock at Bottom (Home, Progress, Downloads)
-            FloatingLiquidDock(
-                currentTab = currentTab,
-                activeDownloadsCount = activeDownloads.size,
-                completedDownloadsCount = completedDownloads.size,
-                onTabSelected = { viewModel.selectTab(it) },
-                modifier = Modifier.align(Alignment.BottomCenter)
-            )
+            // Floating Liquid Dock at Bottom (Home, Progress, Downloads) - hidden inside full WebPortal view
+            if (activeWebPortal == null) {
+                FloatingLiquidDock(
+                    currentTab = currentTab,
+                    activeDownloadsCount = activeDownloads.size,
+                    completedDownloadsCount = completedDownloads.size,
+                    onTabSelected = { viewModel.selectTab(it) },
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                )
+            }
         }
     }
 
@@ -196,4 +233,17 @@ fun PenguinPlusApp(viewModel: MainViewModel = viewModel()) {
         onDismiss = { viewModel.setPreviewItem(null) },
         onDelete = { viewModel.repository.deleteCompleted(it) }
     )
+
+    // 3-Second Launch Splash Popup ("powered by Sonnet")
+    LaunchSplashPopup(
+        visible = showLaunchSplash,
+        onDismiss = { showLaunchSplash = false }
+    )
+
+    if (BuildConfig.DEBUG) {
+        DebugBuildDiagnosticsDialog(
+            isOpen = showDebugDiagnostics,
+            onDismiss = { showDebugDiagnostics = false }
+        )
+    }
 }

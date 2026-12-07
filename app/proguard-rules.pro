@@ -26,3 +26,15 @@
 
 # Preserve model data classes used with Compose state/UI
 -keep class com.example.model.** { *; }
+
+# Preserve youtubedl-android, ffmpeg, and JSON mappers under R8 minification
+-keep class com.yausername.youtubedl_android.** { *; }
+-keep class com.yausername.ffmpeg.** { *; }
+-keep class io.github.junkfood02.youtubedl_android.** { *; }
+-keepclassmembers class * {
+    @com.fasterxml.jackson.annotation.* <fields>;
+    @com.fasterxml.jackson.annotation.* <methods>;
+}
+-dontwarn com.yausername.**
+-dontwarn io.github.junkfood02.**
+-dontwarn com.fasterxml.jackson.**
