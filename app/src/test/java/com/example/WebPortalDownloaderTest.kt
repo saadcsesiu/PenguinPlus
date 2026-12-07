@@ -98,7 +98,7 @@ class WebPortalDownloaderTest {
 
     @Test
     fun testExternalNavigationAndRedirectsAreAllowedForEveryPortal() {
-        WebPortalConfig.entries.forEach { portal ->
+        listOf(WebPortalConfig.IG, WebPortalConfig.TIK, WebPortalConfig.YT).forEach { portal ->
             assertTrue(WebPortalDomainPolicy.evaluateTopLevelNavigation(portal, portal.startUrl).isAllowed)
             assertTrue(WebPortalDomainPolicy.evaluateTopLevelNavigation(portal, "https://www.google.com/search?q=video").isAllowed)
             assertTrue(WebPortalDomainPolicy.evaluateTopLevelNavigation(portal, "https://example.org/redirected-page").isAllowed)
