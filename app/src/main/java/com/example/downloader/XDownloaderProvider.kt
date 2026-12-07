@@ -113,7 +113,14 @@ class XDownloaderProvider(
                 preferImage = preferPhotosOnly,
                 extraHeaders = X_HEADERS
             )
-            val first = publicMeta.mediaCandidates.firstOrNull()
+            val preferVideosOnly = subCategory.contains("Video", ignoreCase = true) ||
+                subCategory.contains("GIF", ignoreCase = true)
+            val fallbackCandidates = when {
+                preferPhotosOnly -> publicMeta.mediaCandidates.filter { it.mimeType.startsWith("image/") }
+                preferVideosOnly -> publicMeta.mediaCandidates.filter { it.mimeType.startsWith("video/") }
+                else -> publicMeta.mediaCandidates
+            }
+            val first = fallbackCandidates.firstOrNull()
                 ?: throw buildHelpfulFailure(publicMeta, ytdlError)
             ResolvedMediaMetadata(
                 title = publicMeta.title ?: "X Post Media",
@@ -123,7 +130,7 @@ class XDownloaderProvider(
                 thumbnailUrl = publicMeta.thumbnailUrl,
                 directStreamUrl = first.url,
                 mimeType = first.mimeType,
-                mediaItems = publicMeta.mediaCandidates.mapIndexed { idx, candidate ->
+                mediaItems = fallbackCandidates.mapIndexed { idx, candidate ->
                     ResolvedMediaItem(
                         title = "${publicMeta.title ?: "X Media"} (${idx + 1})",
                         url = candidate.url,
@@ -214,10 +221,12 @@ class XDownloaderProvider(
             throw buildHelpfulFailure(null, err, ytdlError)
         }
 
-        val candidates = if (preferPhotosOnly) {
-            pageMeta.mediaCandidates.filter { it.mimeType.startsWith("image/") }
-        } else {
-            pageMeta.mediaCandidates
+        val preferVideosOnly = subCategory.contains("Video", ignoreCase = true) ||
+            subCategory.contains("GIF", ignoreCase = true)
+        val candidates = when {
+            preferPhotosOnly -> pageMeta.mediaCandidates.filter { it.mimeType.startsWith("image/") }
+            preferVideosOnly -> pageMeta.mediaCandidates.filter { it.mimeType.startsWith("video/") }
+            else -> pageMeta.mediaCandidates
         }
 
         if (candidates.isEmpty()) {
