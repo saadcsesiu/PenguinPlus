@@ -49,7 +49,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Icon
@@ -90,7 +90,7 @@ import com.example.webportal.WebPortalSessionManager
 /**
  * Reusable, native-feeling in-app website downloader screen for Penguin Plus+.
  * Parameterized by [WebPortalConfig] to host IG (FastDL), TiK (TikDownloader),
- * or YT (YTDown) in a strictly locked, session-isolated environment.
+ * or YT (YTDown) with unrestricted HTTP(S) navigation and isolated portal sessions.
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -231,8 +231,8 @@ fun WebPortalDownloaderScreen(
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Default.Lock,
-                                        contentDescription = "Secured",
+                                        imageVector = Icons.Default.Language,
+                                        contentDescription = "Website",
                                         tint = GoldAccent,
                                         modifier = Modifier.size(11.dp)
                                     )
@@ -244,7 +244,7 @@ fun WebPortalDownloaderScreen(
                                     )
                                 }
                                 Text(
-                                    text = portal.primaryDomain,
+                                    text = Uri.parse(currentUrl).host ?: portal.primaryDomain,
                                     color = Color.White.copy(alpha = 0.65f),
                                     fontSize = 10.sp,
                                     maxLines = 1,
@@ -379,7 +379,7 @@ fun WebPortalDownloaderScreen(
                                 }
                             }
 
-                            // WebViewClient with Strict Website Locking & SSL Validation
+                            // WebViewClient permits external HTTP(S) links and redirects while keeping unsafe schemes and invalid SSL connections blocked.
                             webViewClient = object : WebViewClient() {
                                 override fun shouldOverrideUrlLoading(
                                     view: WebView?,
@@ -389,10 +389,6 @@ fun WebPortalDownloaderScreen(
                                     if (dest.isBlank()) return true
 
                                     val decision = WebPortalDomainPolicy.evaluateTopLevelNavigation(portal, dest)
-                                    if (decision.isAllowed) {
-                                        return false // Let WebView load within assigned portal
-                                    }
-
                                     if (decision.isDownload) {
                                         val sessionCookies = WebPortalSessionManager.getCookiesForUrl(view, portal, dest)
                                         latestOnDownload(
@@ -407,7 +403,10 @@ fun WebPortalDownloaderScreen(
                                         return true
                                     }
 
-                                    // External navigation strictly blocked without breaking in-app experience
+                                    if (decision.isAllowed) {
+                                        return false // Let the current WebView follow any HTTP(S) link or redirect
+                                    }
+
                                     securityNotice = decision.reason
                                     return true
                                 }
