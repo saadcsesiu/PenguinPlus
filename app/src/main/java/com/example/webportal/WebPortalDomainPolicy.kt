@@ -1,13 +1,14 @@
 package com.example.webportal
 
 import android.net.Uri
-import java.net.URI
 import java.util.Locale
 
 /**
- * Strict domain locking and URL security policy for Penguin Plus+ website downloaders.
- * Enforces per-portal domain boundaries, blocks cross-portal navigation and malicious lookalikes,
- * while permitting legitimate subresources and controlled media download transfers.
+ * Navigation policy for the YouTube, TikTok, and Instagram web downloader portals.
+ *
+ * The starting URL identifies the service initially opened by a card, but it does not
+ * restrict subsequent top-level navigation. Public HTTP(S) pages and redirects are allowed.
+ * Local files, content URIs, JavaScript URLs, and other non-web schemes remain blocked.
  */
 object WebPortalDomainPolicy {
 
@@ -17,25 +18,6 @@ object WebPortalDomainPolicy {
         val reason: String = ""
     )
 
-    fun extractHost(rawUrl: String?): String? {
-        if (rawUrl.isNullOrBlank()) return null
-        val trimmed = rawUrl.trim()
-        val parsedUri = runCatching { Uri.parse(trimmed) }.getOrNull()
-        val hostFromAndroidUri = parsedUri?.host
-        if (!hostFromAndroidUri.isNullOrBlank()) {
-            return hostFromAndroidUri.lowercase(Locale.US).trim().trimEnd('.')
-        }
-        val hostFromJavaUri = runCatching { URI(trimmed).host }.getOrNull()
-        if (!hostFromJavaUri.isNullOrBlank()) {
-            return hostFromJavaUri.lowercase(Locale.US).trim().trimEnd('.')
-        }
-        return null
-    }
-
-    /**
-     * Determines whether a top-level page navigation or redirect is permitted
-     * within the specified website portal.
-     */
     fun evaluateTopLevelNavigation(
         portal: WebPortalConfig,
         destinationUrl: String?
@@ -44,53 +26,49 @@ object WebPortalDomainPolicy {
             return NavigationDecision(false, reason = "Empty navigation URL")
         }
         val trimmed = destinationUrl.trim()
-        val scheme = runCatching { Uri.parse(trimmed).scheme?.lowercase(Locale.US) }.getOrNull().orEmpty()
+        val scheme = runCatching {
+            Uri.parse(trimmed).scheme?.lowercase(Locale.US)
+        }.getOrNull().orEmpty()
 
         if (scheme != "https" && scheme != "http") {
             return NavigationDecision(
                 isAllowed = false,
-                reason = "Blocked non-web scheme ($scheme). Only HTTPS web navigation is supported."
+                reason = "Blocked non-web scheme ($scheme). Only HTTPS and HTTP navigation is supported."
             )
         }
 
         val host = extractHost(trimmed)
         if (host.isNullOrBlank()) {
-            return NavigationDecision(false, reason = "Unable to determine host from URL: $trimmed")
+            return NavigationDecision(false, reason = "Unable to determine destination host.")
         }
 
-        // Cross-portal leak prevention
-        WebPortalConfig.entries.forEach { otherPortal ->
-            if (otherPortal != portal && isHostMatchingPortal(otherPortal, host)) {
-                return NavigationDecision(
-                    isAllowed = false,
-                    reason = "Cross-portal navigation blocked: Cannot navigate to ${otherPortal.websiteName} from ${portal.websiteName}."
-                )
-            }
-        }
-
-        // Check if destination host matches assigned portal domain or its strict subdomains
-        if (isHostMatchingPortal(portal, host)) {
-            return NavigationDecision(true, reason = "Internal ${portal.websiteName} navigation permitted")
-        }
-
-        // Detect if link is a direct media/download resource on another domain
+        // Keep direct media links routed through the app's native download handler.
         if (isDownloadResourceUrl(trimmed)) {
             return NavigationDecision(
-                isAllowed = false,
+                isAllowed = true,
                 isDownload = true,
-                reason = "External download stream link detected"
+                reason = "HTTP(S) download target approved"
             )
         }
 
+        // No assigned-domain or cross-portal restriction: external links and redirects
+        // remain inside the current WebView and may navigate to any HTTP(S) website.
         return NavigationDecision(
-            isAllowed = false,
-            reason = "External website navigation blocked. Stays locked to ${portal.primaryDomain}."
+            isAllowed = true,
+            reason = "HTTP(S) navigation permitted from ${portal.websiteName}"
         )
     }
 
+    fun extractHost(rawUrl: String?): String? {
+        if (rawUrl.isNullOrBlank()) return null
+        return runCatching {
+            Uri.parse(rawUrl.trim()).host?.lowercase(Locale.US)?.trim()?.trimEnd('.')
+        }.getOrNull()
+    }
+
     /**
-     * Evaluates whether a subresource (CSS, script, font, image, API, CAPTCHA, or media chunk)
-     * requested by the web page is safe and allowed to load.
+     * Web page subresources may load from any HTTP(S) origin, while local app resources
+     * remain unavailable to remote pages.
      */
     fun evaluateSubresource(
         portal: WebPortalConfig,
@@ -98,21 +76,9 @@ object WebPortalDomainPolicy {
     ): Boolean {
         if (resourceUri == null) return false
         val scheme = resourceUri.scheme?.lowercase(Locale.US).orEmpty()
-
-        // Data URIs (inline images, fonts) and HTTPS resources are allowed for page rendering
-        if (scheme == "data") return true
-        if (scheme != "https" && scheme != "http") return false
-
-        // Unsafe local resource access blocked
-        if (scheme == "file" || scheme == "content") return false
-
-        return true
+        return scheme == "data" || scheme == "https" || scheme == "http"
     }
 
-    /**
-     * Validates whether a download URL triggered via setDownloadListener or link action
-     * is acceptable for native transfer.
-     */
     fun evaluateDownloadTarget(
         portal: WebPortalConfig,
         downloadUrl: String?
@@ -121,36 +87,23 @@ object WebPortalDomainPolicy {
             return NavigationDecision(false, reason = "Download target URL is empty")
         }
         val trimmed = downloadUrl.trim()
-        val scheme = runCatching { Uri.parse(trimmed).scheme?.lowercase(Locale.US) }.getOrNull().orEmpty()
+        val scheme = runCatching {
+            Uri.parse(trimmed).scheme?.lowercase(Locale.US)
+        }.getOrNull().orEmpty()
 
         if (scheme != "https" && scheme != "http") {
-            if (scheme == "blob") {
-                return NavigationDecision(
-                    isAllowed = false,
-                    reason = "Blob URL downloads are not supported by the external website."
-                )
+            val message = if (scheme == "blob") {
+                "Blob URL downloads are not supported by the external website."
+            } else {
+                "Blocked unsupported download protocol: $scheme"
             }
-            return NavigationDecision(
-                isAllowed = false,
-                reason = "Blocked unsupported download protocol: $scheme"
-            )
+            return NavigationDecision(false, reason = message)
         }
 
-        val host = extractHost(trimmed)
-        if (host.isNullOrBlank()) {
-            return NavigationDecision(false, reason = "Invalid download host in $trimmed")
+        if (extractHost(trimmed).isNullOrBlank()) {
+            return NavigationDecision(false, reason = "Invalid download host.")
         }
-
-        return NavigationDecision(true, isDownload = true, reason = "Download target approved")
-    }
-
-    private fun isHostMatchingPortal(portal: WebPortalConfig, host: String): Boolean {
-        if (portal.allowedHosts.contains(host)) return true
-        val primary = portal.primaryDomain.lowercase(Locale.US)
-        if (host == primary) return true
-        // Strict subdomain match: must end with ".primaryDomain" (e.g., cdn.fastdl.app, not evilfastdl.app)
-        if (host.endsWith(".$primary")) return true
-        return false
+        return NavigationDecision(true, isDownload = true, reason = "HTTP(S) download target approved")
     }
 
     private fun isDownloadResourceUrl(url: String): Boolean {
