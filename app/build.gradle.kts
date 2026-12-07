@@ -265,6 +265,8 @@ val appVersionName = "1.3"
 android {
   namespace = "com.example"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
+  // FFmpeg 0.18.1 requires the shared C++ runtime for its bundled native libraries.
+  ndkVersion = "28.2.13676358"
 
   defaultConfig {
     applicationId = appIdValue
@@ -344,6 +346,48 @@ android {
   }
 }
 
+val ffmpegCxxRuntimeJniDir = layout.buildDirectory.dir("generated/jniLibs/ffmpeg-cxx-runtime")
+val stageFfmpegCxxRuntime = tasks.register("stageFfmpegCxxRuntime") {
+  val ndkDirectory = android.sdkComponents.ndkDirectory
+  inputs.dir(ndkDirectory)
+  outputs.dir(ffmpegCxxRuntimeJniDir)
+  doLast {
+    val ndkRoot = ndkDirectory.get().asFile
+    val prebuiltRoot = File(ndkRoot, "toolchains/llvm/prebuilt")
+    val hostTag = when {
+      System.getProperty("os.name").lowercase().contains("win") -> "windows-x86_64"
+      System.getProperty("os.name").lowercase().contains("mac") -> "darwin-x86_64"
+      else -> "linux-x86_64"
+    }
+    val toolchain = File(prebuiltRoot, hostTag).takeIf { it.isDirectory }
+      ?: throw GradleException("Android NDK toolchain " + hostTag + " was not found.")
+    val abiTriples = mapOf(
+      "arm64-v8a" to "aarch64-linux-android",
+      "armeabi-v7a" to "arm-linux-androideabi",
+      "x86" to "i686-linux-android",
+      "x86_64" to "x86_64-linux-android"
+    )
+    val outputRoot = ffmpegCxxRuntimeJniDir.get().asFile
+    outputRoot.deleteRecursively()
+    abiTriples.forEach { (abi, triple) ->
+      val source = File(toolchain, "sysroot/usr/lib/" + triple + "/libc++_shared.so")
+      if (!source.isFile || source.length() == 0L) {
+        throw GradleException("NDK libc++_shared.so is missing for ABI " + abi)
+      }
+      val destination = File(outputRoot, abi + "/libc++_shared.so")
+      destination.parentFile.mkdirs()
+      source.copyTo(destination, overwrite = true)
+    }
+    logger.lifecycle("Staged NDK libc++_shared.so for all supported ABIs.")
+  }
+}
+
+android.sourceSets.getByName("main").jniLibs.srcDir(ffmpegCxxRuntimeJniDir)
+tasks.configureEach {
+  if (name.startsWith("merge") && name.endsWith("NativeLibs")) {
+    dependsOn(stageFfmpegCxxRuntime)
+  }
+}
 androidComponents {
   onVariants { variant ->
     val capVariant = variant.name.replaceFirstChar { it.uppercase() }
