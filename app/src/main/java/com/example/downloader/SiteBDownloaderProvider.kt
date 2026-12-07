@@ -1436,7 +1436,9 @@ class SiteBDownloaderProvider internal constructor(
             val nativeDir = File(appContext.applicationInfo.nativeLibraryDir)
             val ffmpegBin = File(nativeDir, "libffmpeg.so")
             val ffprobeBin = File(nativeDir, "libffprobe.so")
-            if (!ffmpegBin.exists()) return null
+            val cxxRuntime = File(nativeDir, "libc++_shared.so")
+            // Do not launch native FFmpeg unless its required C++ runtime is present.
+            if (!ffmpegBin.isFile || !cxxRuntime.isFile) return null
 
             VideoToMp4Engine.FfmpegPaths(
                 ffmpegBin = ffmpegBin,
