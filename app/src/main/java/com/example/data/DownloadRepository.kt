@@ -586,7 +586,7 @@ class DownloadRepository(
             } catch (e: CancellationException) {
                 runCatching { provider.cancel(itemId) }
                 throw e
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 metadataCache.invalidateUrl(currentItem.originalUrl)
                 DownloaderLogger.warn(
                     stage = "download_repo_failed",
@@ -942,7 +942,7 @@ class DownloadRepository(
                 _activeDownloads.value = _activeDownloads.value.filter { it.id != itemId }
                 notificationHelper.cancelNotification(currentItem)
                 throw e
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 val reason = e.message ?: "Unable to download file."
                 notificationHelper.showDownloadFailed(currentItem, reason, portal.sourceTag)
                 _activeDownloads.value = _activeDownloads.value.filter { it.id != itemId }

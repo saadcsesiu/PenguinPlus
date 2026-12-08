@@ -17,6 +17,7 @@ import com.example.downloader.StoragePreflight
 import com.example.model.ConversionStrategy
 import com.example.model.VideoConversionValidation
 import com.example.model.VideoSourceInfo
+import com.example.util.FfmpegRuntimeInstaller
 import com.example.util.MediaStoreSaver
 import com.example.util.SavedMediaResult
 import com.yausername.ffmpeg.FFmpeg
@@ -670,6 +671,44 @@ class VideoToMp4Engine internal constructor(
             tailLogs = retryRes.second
         }
 
+        // Universal safe-SDR retry (e.g., if zscale/colorspace or -fps_mode failed on unusual HEVC metadata)
+        if (exit != 0) {
+            val shouldUseLegacyVsync = tailLogs.any {
+                it.contains("fps_mode", ignoreCase = true) ||
+                    it.contains("unrecognized option", ignoreCase = true)
+            }
+            if (assessment.needsHdrToneMap || shouldUseLegacyVsync) {
+                runCatching { outputFile.delete() }
+                onProgress(baseProgress, "Retrying with universal SDR H.264/AAC profile...")
+                val safeArgs = VideoConversionPlanner.buildFfmpegArgs(
+                    inputPath = sourceFile.absolutePath,
+                    outputPath = outputFile.absolutePath,
+                    strategy = ConversionStrategy.FULL_TRANSCODE,
+                    assessment = assessment,
+                    sourceFps = fps,
+                    colorTransfer = colorTransfer,
+                    colorPrimaries = colorPrimaries,
+                    colorSpace = colorSpace,
+                    audioChannels = audioChannels,
+                    audioSampleRate = audioSampleRate,
+                    hasAudio = hasAudio,
+                    useHardwareEncoder = false,
+                    useModernFpsModeFlag = if (shouldUseLegacyVsync) false else ffmpegPaths.useModernFpsModeFlag,
+                    useFallbackColorspaceFilter = false,
+                    useMinimalSdrFilterFallback = true
+                )
+                val safeRes = runFfmpegCommand(
+                    taskId = taskId,
+                    paths = ffmpegPaths,
+                    args = safeArgs,
+                    durationMs = durationMs,
+                    onProgress = { p -> onProgress(baseProgress + p * (0.90f - baseProgress), "Encoding compatible MP4...") }
+                )
+                exit = safeRes.first
+                tailLogs = safeRes.second
+            }
+        }
+
         if (!coroutineContext.isActive) throw CancellationException("Conversion cancelled")
 
         if (exit != 0 || !outputFile.exists() || outputFile.length() <= 0L) {
@@ -752,42 +791,16 @@ class VideoToMp4Engine internal constructor(
         }
         return runCatching {
             val appContext = context.applicationContext
-            val packagesRoot = File(appContext.noBackupFilesDir, "youtubedl-android/packages")
-            val pythonDir = File(packagesRoot, "python")
-            val ffmpegDir = File(packagesRoot, "ffmpeg")
-
-            // If a previous extraction was interrupted, remove the broken folder BEFORE init()
-            // so YoutubeDL.init() / FFmpeg.init() extracts a fresh complete copy (including symlinks).
-            if (pythonDir.exists() && !hasAllRequiredFiles(pythonDir, PYTHON_SHARED_DEP_PATHS)) {
-                runCatching { pythonDir.deleteRecursively() }
-            }
-            if (ffmpegDir.exists() && !hasAllRequiredFiles(ffmpegDir, FFMPEG_SHARED_DEP_PATHS)) {
-                runCatching { ffmpegDir.deleteRecursively() }
-            }
-
-            // libffmpeg.so / libffprobe.so transitively depend on shared libraries packaged in
-            // youtubedl-android's python archive (libexpat.so.1, libc++_shared.so, libcrypto.so.3,
-            // libandroid-support.so, libandroid-posix-semaphore.so). Initialize both packages.
             runCatching { YoutubeDL.getInstance().init(appContext) }
-            FFmpeg.getInstance().init(appContext)
+            runCatching { FFmpeg.getInstance().init(appContext) }
 
-            // If YoutubeDL was already marked initialized earlier in process lifetime without
-            // extracting pythonDir, initPython() can still repair it directly.
-            if (!hasAllRequiredFiles(pythonDir, PYTHON_SHARED_DEP_PATHS)) {
-                runCatching { pythonDir.deleteRecursively() }
-                runCatching { YoutubeDL.getInstance().initPython(appContext, pythonDir) }
-            }
+            val installed = FfmpegRuntimeInstaller.ensureInstalled(appContext) ?: return null
+            if (!installed.ffmpegBin.exists()) return null
 
-            val nativeDir = File(appContext.applicationInfo.nativeLibraryDir)
-            val ffmpegBin = File(nativeDir, "libffmpeg.so")
-            val ffprobeBin = File(nativeDir, "libffprobe.so")
-            if (!ffmpegBin.exists()) return null
-
-            val ldPath = buildFfmpegLdLibraryPath(appContext.noBackupFilesDir, nativeDir)
             FfmpegPaths(
-                ffmpegBin = ffmpegBin,
-                ffprobeBin = ffprobeBin,
-                ldLibraryPath = ldPath,
+                ffmpegBin = installed.ffmpegBin,
+                ffprobeBin = installed.ffprobeBin,
+                ldLibraryPath = installed.ldLibraryPath,
                 allowHardwareCodec = true,
                 useModernFpsModeFlag = true
             )
@@ -796,8 +809,7 @@ class VideoToMp4Engine internal constructor(
 
     private fun hasAllRequiredFiles(packageDir: File, requiredRelativePaths: List<String>): Boolean {
         return requiredRelativePaths.all { rel ->
-            val target = File(packageDir, rel)
-            target.exists() && target.length() > 0L
+            FfmpegRuntimeInstaller.isValidSharedLibFile(File(packageDir, rel))
         }
     }
 

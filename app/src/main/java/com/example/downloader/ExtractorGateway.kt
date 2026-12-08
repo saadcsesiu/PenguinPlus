@@ -2,6 +2,7 @@ package com.example.downloader
 
 import android.content.Context
 import com.example.converter.VideoToMp4Engine
+import com.example.util.FfmpegRuntimeInstaller
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
@@ -44,12 +45,12 @@ class YtDlpAndroidGateway : ExtractorGateway {
         val ffmpegDir = File(packagesRoot, "ffmpeg")
 
         if (!initialized ||
-            !hasAllRequiredFiles(pythonDir, VideoToMp4Engine.PYTHON_SHARED_DEP_PATHS) ||
-            !hasAllRequiredFiles(ffmpegDir, VideoToMp4Engine.FFMPEG_SHARED_DEP_PATHS)
+            !hasAllRequiredFiles(pythonDir, FfmpegRuntimeInstaller.PYTHON_REQUIRED_LIBS) ||
+            !hasAllRequiredFiles(ffmpegDir, FfmpegRuntimeInstaller.FFMPEG_REQUIRED_LIBS)
         ) {
             synchronized(initLock) {
-                val pythonValid = hasAllRequiredFiles(pythonDir, VideoToMp4Engine.PYTHON_SHARED_DEP_PATHS)
-                val ffmpegValid = hasAllRequiredFiles(ffmpegDir, VideoToMp4Engine.FFMPEG_SHARED_DEP_PATHS)
+                val pythonValid = hasAllRequiredFiles(pythonDir, FfmpegRuntimeInstaller.PYTHON_REQUIRED_LIBS)
+                val ffmpegValid = hasAllRequiredFiles(ffmpegDir, FfmpegRuntimeInstaller.FFMPEG_REQUIRED_LIBS)
                 if (!initialized || !pythonValid || !ffmpegValid) {
                     if (pythonDir.exists() && !pythonValid) {
                         runCatching { pythonDir.deleteRecursively() }
@@ -59,10 +60,7 @@ class YtDlpAndroidGateway : ExtractorGateway {
                     }
                     YoutubeDL.getInstance().init(appContext)
                     FFmpeg.getInstance().init(appContext)
-                    if (!hasAllRequiredFiles(pythonDir, VideoToMp4Engine.PYTHON_SHARED_DEP_PATHS)) {
-                        runCatching { pythonDir.deleteRecursively() }
-                        runCatching { YoutubeDL.getInstance().initPython(appContext, pythonDir) }
-                    }
+                    FfmpegRuntimeInstaller.ensureInstalled(appContext)
                     initialized = true
                 }
             }
@@ -71,8 +69,7 @@ class YtDlpAndroidGateway : ExtractorGateway {
 
     private fun hasAllRequiredFiles(baseDir: File, relativePaths: List<String>): Boolean {
         return relativePaths.all { rel ->
-            val target = File(baseDir, rel)
-            target.exists() && target.length() > 0L
+            FfmpegRuntimeInstaller.isValidSharedLibFile(File(baseDir, rel))
         }
     }
 

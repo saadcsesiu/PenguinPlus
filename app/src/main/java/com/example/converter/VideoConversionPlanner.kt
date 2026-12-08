@@ -238,7 +238,8 @@ object VideoConversionPlanner {
         hasAudio: Boolean,
         useHardwareEncoder: Boolean = false,
         useModernFpsModeFlag: Boolean = true,
-        useFallbackColorspaceFilter: Boolean = false
+        useFallbackColorspaceFilter: Boolean = false,
+        useMinimalSdrFilterFallback: Boolean = false
     ): List<String> {
         val args = mutableListOf<String>()
         args += "-y"
@@ -296,7 +297,8 @@ object VideoConversionPlanner {
                     colorTransfer = colorTransfer,
                     colorPrimaries = colorPrimaries,
                     colorSpace = colorSpace,
-                    useFallbackColorspaceFilter = useFallbackColorspaceFilter
+                    useFallbackColorspaceFilter = useFallbackColorspaceFilter,
+                    useMinimalSdrFilterFallback = useMinimalSdrFilterFallback
                 )
                 args += listOf("-vf", filterChain)
 
@@ -375,7 +377,8 @@ object VideoConversionPlanner {
         colorTransfer: String,
         colorPrimaries: String,
         colorSpace: String,
-        useFallbackColorspaceFilter: Boolean = false
+        useFallbackColorspaceFilter: Boolean = false,
+        useMinimalSdrFilterFallback: Boolean = false
     ): String {
         val filters = mutableListOf<String>()
 
@@ -387,7 +390,7 @@ object VideoConversionPlanner {
         }
         filters += "scale=trunc(iw/2)*2:trunc(ih/2)*2"
 
-        if (needsHdrToneMap) {
+        if (needsHdrToneMap && !useMinimalSdrFilterFallback) {
             if (useFallbackColorspaceFilter) {
                 filters += "colorspace=all=bt709:iall=bt2020:fast=1"
             } else {

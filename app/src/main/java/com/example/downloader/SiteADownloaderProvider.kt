@@ -341,8 +341,13 @@ class SiteADownloaderProvider(
 
         // Direct media or document download with Range resume + retry + integrity check
         val ext = httpHelper.extensionForMime(media.mimeType)
-        val safeBase = sanitizeBaseTitle(titleHint ?: media.title)
-        val destFile = File(workDir, "$safeBase.$ext")
+        val rawSafeBase = sanitizeBaseTitle(titleHint ?: media.title)
+        val cleanBase = if (rawSafeBase.endsWith(".$ext", ignoreCase = true)) {
+            rawSafeBase.dropLast(ext.length + 1).ifBlank { "site_a_media" }
+        } else {
+            rawSafeBase
+        }
+        val destFile = File(workDir, "$cleanBase.$ext")
 
         val artifact = httpHelper.downloadToFile(
             mediaUrl = media.url,
@@ -360,7 +365,7 @@ class SiteADownloaderProvider(
             !artifact.ext.equals("mp4", ignoreCase = true) &&
             videoConverter != null
         ) {
-            val convertedFile = File(workDir, "${safeBase}_converted.mp4")
+            val convertedFile = File(workDir, "${cleanBase}_converted.mp4")
             val convResult = videoConverter.convertFileToMp4(
                 taskId = taskId,
                 sourceFile = artifact.stagedFile,
@@ -518,6 +523,22 @@ class SiteADownloaderProvider(
         var exit = runFfmpeg(taskId, paths, copyArgs)
         if (exit != 0 || !outputFile.exists() || outputFile.length() <= 0L) {
             runCatching { outputFile.delete() }
+            val aacFixArgs = listOf(
+                "-headers", headerLines,
+                "-i", streamUrl,
+                "-map", "0:v:0",
+                "-map", "0:a?",
+                "-c:v", "copy",
+                "-c:a", "aac",
+                "-b:a", "192k",
+                "-af", "aresample=async=1",
+                "-movflags", "+faststart",
+                outputFile.absolutePath
+            )
+            exit = runFfmpeg(taskId, paths, aacFixArgs)
+        }
+        if (exit != 0 || !outputFile.exists() || outputFile.length() <= 0L) {
+            runCatching { outputFile.delete() }
             val transcodeArgs = listOf(
                 "-headers", headerLines,
                 "-i", streamUrl,
@@ -535,7 +556,7 @@ class SiteADownloaderProvider(
             )
             exit = runFfmpeg(taskId, paths, transcodeArgs)
         }
-        if (exit == 0 && outputFile.exists() && outputFile.length() > 0L) outputFile else null
+        return@withContext if (exit == 0 && outputFile.exists() && outputFile.length() > 0L) outputFile else null
     }
 
     private suspend fun runFfmpeg(
@@ -556,6 +577,10 @@ class SiteADownloaderProvider(
         val appContext = ytDlpEngine.appContext
         appContext.cacheDir.absolutePath.takeIf { it.isNotBlank() }?.let { pb.environment()["TMPDIR"] = it }
         appContext.filesDir.absolutePath.takeIf { it.isNotBlank() }?.let { pb.environment()["HOME"] = it }
+        paths.ffmpegBin.parentFile?.absolutePath?.takeIf { it.isNotBlank() }?.let { nativePath ->
+            val prevPath = pb.environment()["PATH"].orEmpty()
+            pb.environment()["PATH"] = if (prevPath.isNotBlank()) "$prevPath:$nativePath" else nativePath
+        }
 
         val process = pb.start()
         activeFfmpegProcesses[taskId] = process
@@ -578,32 +603,17 @@ class SiteADownloaderProvider(
     private fun resolveFfmpegPaths(): VideoToMp4Engine.FfmpegPaths? {
         return runCatching {
             val appContext = ytDlpEngine.appContext.applicationContext
-            val packagesRoot = File(appContext.noBackupFilesDir, "youtubedl-android/packages")
-            val pythonDir = File(packagesRoot, "python")
-            val ffmpegDir = File(packagesRoot, "ffmpeg")
-
-            if (pythonDir.exists() && !hasAllFiles(pythonDir, VideoToMp4Engine.PYTHON_SHARED_DEP_PATHS)) {
-                runCatching { pythonDir.deleteRecursively() }
-            }
-            if (ffmpegDir.exists() && !hasAllFiles(ffmpegDir, VideoToMp4Engine.FFMPEG_SHARED_DEP_PATHS)) {
-                runCatching { ffmpegDir.deleteRecursively() }
-            }
             runCatching { YoutubeDL.getInstance().init(appContext) }
-            FFmpeg.getInstance().init(appContext)
-            if (!hasAllFiles(pythonDir, VideoToMp4Engine.PYTHON_SHARED_DEP_PATHS)) {
-                runCatching { pythonDir.deleteRecursively() }
-                runCatching { YoutubeDL.getInstance().initPython(appContext, pythonDir) }
-            }
+            runCatching { FFmpeg.getInstance().init(appContext) }
 
-            val nativeDir = File(appContext.applicationInfo.nativeLibraryDir)
-            val ffmpegBin = File(nativeDir, "libffmpeg.so")
-            val ffprobeBin = File(nativeDir, "libffprobe.so")
-            if (!ffmpegBin.exists()) return null
+            val installed = com.example.util.FfmpegRuntimeInstaller.ensureInstalled(appContext)
+                ?: return null
+            if (!installed.ffmpegBin.exists()) return null
 
             VideoToMp4Engine.FfmpegPaths(
-                ffmpegBin = ffmpegBin,
-                ffprobeBin = ffprobeBin,
-                ldLibraryPath = VideoToMp4Engine.buildFfmpegLdLibraryPath(appContext.noBackupFilesDir, nativeDir),
+                ffmpegBin = installed.ffmpegBin,
+                ffprobeBin = installed.ffprobeBin,
+                ldLibraryPath = installed.ldLibraryPath,
                 allowHardwareCodec = true,
                 useModernFpsModeFlag = true
             )
@@ -612,8 +622,7 @@ class SiteADownloaderProvider(
 
     private fun hasAllFiles(baseDir: File, relativePaths: List<String>): Boolean {
         return relativePaths.all { rel ->
-            val f = File(baseDir, rel)
-            f.exists() && f.length() > 0L
+            com.example.util.FfmpegRuntimeInstaller.isValidSharedLibFile(File(baseDir, rel))
         }
     }
 

@@ -908,7 +908,36 @@ class SiteBDownloaderProvider internal constructor(
             add(outputFile.absolutePath)
         }
 
-        var (exit, _) = runFfmpeg(taskId, paths, copyArgs)
+        var (exit, tailLogs) = runFfmpeg(taskId, paths, copyArgs)
+        if ((exit != 0 || !outputFile.exists() || outputFile.length() <= 0L) && audioUrl.isNullOrBlank()) {
+            runCatching { outputFile.delete() }
+            val aacFixArgs = buildList {
+                if (headerArg != null) {
+                    add("-headers")
+                    add(headerArg)
+                }
+                add("-i")
+                add(videoUrl)
+                add("-map")
+                add("0:v:0")
+                add("-map")
+                add("0:a?")
+                add("-c:v")
+                add("copy")
+                add("-c:a")
+                add("aac")
+                add("-b:a")
+                add("192k")
+                add("-af")
+                add("aresample=async=1")
+                add("-movflags")
+                add("+faststart")
+                add(outputFile.absolutePath)
+            }
+            val aacRetry = runFfmpeg(taskId, paths, aacFixArgs)
+            exit = aacRetry.first
+            tailLogs = aacRetry.second
+        }
         if (exit != 0 || !outputFile.exists() || outputFile.length() <= 0L) {
             runCatching { outputFile.delete() }
             val fallbackArgs = buildList {
@@ -956,12 +985,18 @@ class SiteBDownloaderProvider internal constructor(
             }
             val retry = runFfmpeg(taskId, paths, fallbackArgs)
             exit = retry.first
+            tailLogs = retry.second
         }
 
         if (exit != 0 || !outputFile.exists() || outputFile.length() <= 0L) {
+            val detail = tailLogs.lastOrNull()?.takeIf { it.isNotBlank() }
             throw MediaDownloadException(
                 DownloadFailureReason.EXTRACTION_FAILURE,
-                "Adaptive stream muxing failed (exit code $exit)."
+                if (detail != null) {
+                    "Adaptive stream muxing failed (exit code $exit): $detail"
+                } else {
+                    "Adaptive stream muxing failed (exit code $exit)."
+                }
             )
         }
         return outputFile
@@ -1414,34 +1449,17 @@ class SiteBDownloaderProvider internal constructor(
         customFfmpegResolver?.let { return it() }
         return runCatching {
             val appContext = context.applicationContext
-            val packagesRoot = File(appContext.noBackupFilesDir, "youtubedl-android/packages")
-            val pythonDir = File(packagesRoot, "python")
-            val ffmpegDir = File(packagesRoot, "ffmpeg")
-
-            if (pythonDir.exists() && !hasAllFiles(pythonDir, VideoToMp4Engine.PYTHON_SHARED_DEP_PATHS)) {
-                runCatching { pythonDir.deleteRecursively() }
-            }
-            if (ffmpegDir.exists() && !hasAllFiles(ffmpegDir, VideoToMp4Engine.FFMPEG_SHARED_DEP_PATHS)) {
-                runCatching { ffmpegDir.deleteRecursively() }
-            }
-
             runCatching { YoutubeDL.getInstance().init(appContext) }
-            FFmpeg.getInstance().init(appContext)
+            runCatching { FFmpeg.getInstance().init(appContext) }
 
-            if (!hasAllFiles(pythonDir, VideoToMp4Engine.PYTHON_SHARED_DEP_PATHS)) {
-                runCatching { pythonDir.deleteRecursively() }
-                runCatching { YoutubeDL.getInstance().initPython(appContext, pythonDir) }
-            }
-
-            val nativeDir = File(appContext.applicationInfo.nativeLibraryDir)
-            val ffmpegBin = File(nativeDir, "libffmpeg.so")
-            val ffprobeBin = File(nativeDir, "libffprobe.so")
-            if (!ffmpegBin.exists()) return null
+            val installed = com.example.util.FfmpegRuntimeInstaller.ensureInstalled(appContext)
+                ?: return null
+            if (!installed.ffmpegBin.exists()) return null
 
             VideoToMp4Engine.FfmpegPaths(
-                ffmpegBin = ffmpegBin,
-                ffprobeBin = ffprobeBin,
-                ldLibraryPath = VideoToMp4Engine.buildFfmpegLdLibraryPath(appContext.noBackupFilesDir, nativeDir),
+                ffmpegBin = installed.ffmpegBin,
+                ffprobeBin = installed.ffprobeBin,
+                ldLibraryPath = installed.ldLibraryPath,
                 allowHardwareCodec = true,
                 useModernFpsModeFlag = true
             )
@@ -1450,8 +1468,7 @@ class SiteBDownloaderProvider internal constructor(
 
     private fun hasAllFiles(baseDir: File, relativePaths: List<String>): Boolean {
         return relativePaths.all { rel ->
-            val f = File(baseDir, rel)
-            f.exists() && f.length() > 0L
+            com.example.util.FfmpegRuntimeInstaller.isValidSharedLibFile(File(baseDir, rel))
         }
     }
 

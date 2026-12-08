@@ -5,9 +5,10 @@ import java.net.URI
 import java.util.Locale
 
 /**
- * Strict domain locking and URL security policy for Penguin Plus+ website downloaders.
- * Enforces per-portal domain boundaries, blocks cross-portal navigation and malicious lookalikes,
- * while permitting legitimate subresources and controlled media download transfers.
+ * URL security policy for Penguin Plus+ website downloaders (IG, TiK, YT).
+ * Allows unrestricted http/https navigation and redirects across websites while
+ * strictly blocking unsafe URL schemes (file, content, javascript, intent, blob, data),
+ * invalid/empty hosts, and routing direct media links to native downloads.
  */
 object WebPortalDomainPolicy {
 
@@ -33,8 +34,9 @@ object WebPortalDomainPolicy {
     }
 
     /**
-     * Determines whether a top-level page navigation or redirect is permitted
-     * within the specified website portal.
+     * Determines whether a top-level page navigation or redirect is permitted.
+     * Any valid http/https URL is allowed so users can follow external links and redirects freely;
+     * unsafe URL schemes and malformed/hostless URLs are blocked.
      */
     fun evaluateTopLevelNavigation(
         portal: WebPortalConfig,
@@ -49,7 +51,7 @@ object WebPortalDomainPolicy {
         if (scheme != "https" && scheme != "http") {
             return NavigationDecision(
                 isAllowed = false,
-                reason = "Blocked non-web scheme ($scheme). Only HTTPS web navigation is supported."
+                reason = "Blocked unsafe scheme ($scheme). Only http and https web navigation is allowed."
             )
         }
 
@@ -58,33 +60,18 @@ object WebPortalDomainPolicy {
             return NavigationDecision(false, reason = "Unable to determine host from URL: $trimmed")
         }
 
-        // Cross-portal leak prevention
-        WebPortalConfig.entries.forEach { otherPortal ->
-            if (otherPortal != portal && isHostMatchingPortal(otherPortal, host)) {
-                return NavigationDecision(
-                    isAllowed = false,
-                    reason = "Cross-portal navigation blocked: Cannot navigate to ${otherPortal.websiteName} from ${portal.websiteName}."
-                )
-            }
-        }
-
-        // Check if destination host matches assigned portal domain or its strict subdomains
-        if (isHostMatchingPortal(portal, host)) {
-            return NavigationDecision(true, reason = "Internal ${portal.websiteName} navigation permitted")
-        }
-
-        // Detect if link is a direct media/download resource on another domain
+        // Route direct downloadable media/document links directly to native download manager
         if (isDownloadResourceUrl(trimmed)) {
             return NavigationDecision(
                 isAllowed = false,
                 isDownload = true,
-                reason = "External download stream link detected"
+                reason = "Direct download stream link detected"
             )
         }
 
         return NavigationDecision(
-            isAllowed = false,
-            reason = "External website navigation blocked. Stays locked to ${portal.primaryDomain}."
+            isAllowed = true,
+            reason = "Web navigation permitted"
         )
     }
 
@@ -99,12 +86,9 @@ object WebPortalDomainPolicy {
         if (resourceUri == null) return false
         val scheme = resourceUri.scheme?.lowercase(Locale.US).orEmpty()
 
-        // Data URIs (inline images, fonts) and HTTPS resources are allowed for page rendering
+        // Data URIs (inline images, fonts) and HTTP/HTTPS resources are allowed for page rendering
         if (scheme == "data") return true
         if (scheme != "https" && scheme != "http") return false
-
-        // Unsafe local resource access blocked
-        if (scheme == "file" || scheme == "content") return false
 
         return true
     }
@@ -142,15 +126,6 @@ object WebPortalDomainPolicy {
         }
 
         return NavigationDecision(true, isDownload = true, reason = "Download target approved")
-    }
-
-    private fun isHostMatchingPortal(portal: WebPortalConfig, host: String): Boolean {
-        if (portal.allowedHosts.contains(host)) return true
-        val primary = portal.primaryDomain.lowercase(Locale.US)
-        if (host == primary) return true
-        // Strict subdomain match: must end with ".primaryDomain" (e.g., cdn.fastdl.app, not evilfastdl.app)
-        if (host.endsWith(".$primary")) return true
-        return false
     }
 
     private fun isDownloadResourceUrl(url: String): Boolean {

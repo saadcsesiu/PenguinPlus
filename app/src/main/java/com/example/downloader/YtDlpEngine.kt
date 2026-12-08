@@ -195,7 +195,7 @@ class YtDlpEngine(
         var attempt = 0
         val maxAttempts = 3
         var useNativeAudioFallback = false
-        var disableChunkedTransfer = isAdaptiveStream
+        var disableChunkedTransfer = isAdaptiveStream || platform == PlatformType.FACEBOOK
         var attemptStartMs = downloadStartMs
 
         while (true) {
@@ -434,6 +434,7 @@ class YtDlpEngine(
                 throw e
             } catch (e: Exception) {
                 val isForbidden403 = isForbiddenStreamError(e)
+                val isBadRequest400 = isBadRequest400Error(e)
                 val hasNonEmptyPartFile = workDir.walkTopDown().any {
                     it.isFile && it.name.endsWith(".part", ignoreCase = true) && it.length() > 0L
                 }
@@ -443,7 +444,11 @@ class YtDlpEngine(
                 val attemptElapsedMs = System.currentTimeMillis() - attemptStartMs
 
                 DownloaderLogger.warn(
-                    stage = if (isForbidden403) "download_attempt_403" else "download_attempt_failed",
+                    stage = when {
+                        isForbidden403 -> "download_attempt_403"
+                        isBadRequest400 -> "download_attempt_400"
+                        else -> "download_attempt_failed"
+                    },
                     platform = platform,
                     url = url,
                     details = mapOf(
@@ -465,17 +470,17 @@ class YtDlpEngine(
                     continue
                 }
 
-                val shouldRetryNonChunked403 = !isAudioOnly && isForbidden403 && !disableChunkedTransfer
+                val shouldRetryNonChunked = !isAudioOnly && (isForbidden403 || isBadRequest400) && !disableChunkedTransfer
                 if (attempt < maxAttempts &&
-                    (shouldRetryNonChunked403 || isTransientError(e) || (!disableChunkedTransfer && isChunkTransferFailure(e)))
+                    (shouldRetryNonChunked || isTransientError(e) || (!disableChunkedTransfer && isChunkTransferFailure(e)))
                 ) {
                     val lowerMsg = e.message?.lowercase().orEmpty()
                     val explicitRangeFailure = lowerMsg.contains("416") ||
                         lowerMsg.contains("range") ||
                         lowerMsg.contains("incomplete")
-                    if (shouldRetryNonChunked403 || (!isAudioOnly && (explicitRangeFailure || attempt >= 2) && isChunkTransferFailure(e))) {
+                    if (shouldRetryNonChunked || (!isAudioOnly && (explicitRangeFailure || attempt >= 2) && isChunkTransferFailure(e))) {
                         disableChunkedTransfer = true
-                        if (shouldRetryNonChunked403 || lowerMsg.contains("416")) {
+                        if (shouldRetryNonChunked || lowerMsg.contains("416")) {
                             cleanWorkDir(workDir)
                         }
                     }
@@ -487,7 +492,7 @@ class YtDlpEngine(
                                 totalBytes = 0L,
                                 speedKbps = 0L,
                                 etaSeconds = 0,
-                                statusLine = if (shouldRetryNonChunked403) {
+                                statusLine = if (shouldRetryNonChunked) {
                                     "Retrying stream without chunking..."
                                 } else {
                                     "Retrying stream..."
@@ -741,6 +746,13 @@ class YtDlpEngine(
             (msg.contains("403") && (msg.contains("unable to download") || msg.contains("googlevideo") || msg.contains("fragment")))
     }
 
+    private fun isBadRequest400Error(e: Throwable): Boolean {
+        val msg = e.message?.lowercase().orEmpty()
+        return msg.contains("http error 400") ||
+            msg.contains("status code 400") ||
+            msg.contains("bad request")
+    }
+
     internal fun classifyFailure(platform: PlatformType, e: Exception): Exception =
         mapExtractorException(platform, e)
 
@@ -786,6 +798,9 @@ class YtDlpEngine(
             lower.contains("403") || lower.contains("forbidden") ->
                 DownloadFailureReason.PRIVATE_OR_RESTRICTED to
                     "${platform.title} denied stream access (HTTP 403). Try another quality or wait a moment."
+            lower.contains("http error 400") || lower.contains("status code 400") || lower.contains("bad request") ->
+                DownloadFailureReason.PROVIDER_UNAVAILABLE to
+                    "${platform.title} rejected the stream request (HTTP 400). Try pasting the canonical video URL or try again shortly."
             lower.contains("no video formats found") || lower.contains("requested format is not available") ||
                 lower.contains("unsupported url") || lower.contains("there is no video") ->
                 DownloadFailureReason.UNSUPPORTED_FORMAT to

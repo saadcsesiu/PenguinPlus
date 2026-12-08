@@ -85,6 +85,7 @@ import com.example.ui.theme.EmeraldDone
 import com.example.ui.theme.GoldAccent
 import com.example.ui.theme.SiteAPurple
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 @Composable
 fun SiteABrowserPanel(
@@ -113,6 +114,7 @@ fun SiteABrowserPanel(
     var customVideoView by remember { mutableStateOf<View?>(null) }
     var customVideoCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
     val seenInterceptedUrls = remember { ConcurrentHashMap.newKeySet<String>() }
+    val isDisposed = remember { AtomicBoolean(false) }
 
     val latestOnDetected by rememberUpdatedState(onBrowserMediaSniffed)
     val latestOnInspectUrl by rememberUpdatedState(onInspectUrl)
@@ -125,6 +127,7 @@ fun SiteABrowserPanel(
         .coerceAtMost(720.dp)
 
     fun syncHistoryFlags(view: WebView?) {
+        if (isDisposed.get()) return
         canGoBack = view?.canGoBack() == true
         canGoForward = view?.canGoForward() == true
         val liveUrl = view?.url.orEmpty()
@@ -135,50 +138,66 @@ fun SiteABrowserPanel(
 
     fun getOrCreateWebView(initialUrl: String): InteractiveSiteAWebView {
         webViewRef?.let { return it }
+        isDisposed.set(false)
         return createSiteAWebView(
             context = context,
             initialUrl = initialUrl,
             seenInterceptedUrls = seenInterceptedUrls,
+            isDisposed = isDisposed,
             onUrlUpdated = { updatedUrl ->
-                currentBrowserUrl = updatedUrl
+                if (!isDisposed.get()) {
+                    currentBrowserUrl = updatedUrl
+                }
             },
             onHistoryUpdated = { view ->
                 syncHistoryFlags(view)
             },
             onProgressChanged = { progress ->
-                pageProgress = progress
+                if (!isDisposed.get()) {
+                    pageProgress = progress
+                }
             },
             onDetectedFromBrowser = { items, notice ->
-                if (items.isNotEmpty()) {
-                    latestOnDetected(items)
-                }
-                if (notice != null) {
-                    latestOnNotice(notice)
+                if (!isDisposed.get()) {
+                    if (items.isNotEmpty()) {
+                        latestOnDetected(items)
+                    }
+                    if (notice != null) {
+                        latestOnNotice(notice)
+                    }
                 }
             },
             onPageNavigated = {
-                seenInterceptedUrls.clear()
-                latestOnNewPage()
+                if (!isDisposed.get()) {
+                    seenInterceptedUrls.clear()
+                    latestOnNewPage()
+                }
             },
             onEnterCustomFullscreen = { view, callback ->
-                customVideoCallback?.onCustomViewHidden()
-                customVideoView = view
-                customVideoCallback = callback
+                if (!isDisposed.get()) {
+                    customVideoCallback?.onCustomViewHidden()
+                    customVideoView = view
+                    customVideoCallback = callback
+                } else {
+                    runCatching { callback.onCustomViewHidden() }
+                }
             },
             onExitCustomFullscreen = {
-                customVideoView = null
-                customVideoCallback = null
+                if (!isDisposed.get()) {
+                    customVideoView = null
+                    customVideoCallback = null
+                }
             }
         ).also { webViewRef = it }
     }
 
     DisposableEffect(Unit) {
         onDispose {
+            isDisposed.set(true)
             runCatching { customVideoCallback?.onCustomViewHidden() }
             customVideoView = null
             customVideoCallback = null
-            webViewRef?.stopLoading()
-            webViewRef?.destroy()
+            webViewRef?.let { safeDestroyWebView(it) }
             webViewRef = null
         }
     }
@@ -933,8 +952,24 @@ private fun SiteAEmbeddedWebViewHost(
                     )
                 )
             }
+        },
+        onRelease = { container ->
+            container.removeAllViews()
         }
     )
+}
+
+internal fun safeDestroyWebView(webView: WebView) {
+    runCatching { webView.stopLoading() }
+    runCatching { webView.onPause() }
+    runCatching { webView.removeJavascriptInterface("PenguinMediaBridge") }
+    runCatching { webView.setDownloadListener(null) }
+    runCatching { webView.webChromeClient = null }
+    runCatching { webView.webViewClient = WebViewClient() }
+    runCatching { (webView.parent as? ViewGroup)?.removeView(webView) }
+    runCatching { webView.removeAllViews() }
+    runCatching { webView.clearHistory() }
+    runCatching { webView.destroy() }
 }
 
 private class SiteAMediaJsBridge(
@@ -951,6 +986,7 @@ private fun createSiteAWebView(
     context: Context,
     initialUrl: String,
     seenInterceptedUrls: MutableSet<String>,
+    isDisposed: AtomicBoolean,
     onUrlUpdated: (String) -> Unit,
     onHistoryUpdated: (WebView?) -> Unit,
     onProgressChanged: (Int) -> Unit,
@@ -996,7 +1032,9 @@ private fun createSiteAWebView(
 
         addJavascriptInterface(
             SiteAMediaJsBridge { payload ->
+                if (isDisposed.get()) return@SiteAMediaJsBridge
                 post {
+                    if (isDisposed.get()) return@post
                     val livePage = url ?: lastMainPageUrl
                     val cookie = runCatching { CookieManager.getInstance().getCookie(livePage) }.getOrNull()
                     val parsed = SiteABrowserDetectionHelper.parseDomMonitorPayload(payload, livePage, cookie)
@@ -1008,7 +1046,7 @@ private fun createSiteAWebView(
                     } else {
                         parsed.items
                     }
-                    if (enrichedUaItems.isNotEmpty() || parsed.diagnosticNotice != null) {
+                    if (!isDisposed.get() && (enrichedUaItems.isNotEmpty() || parsed.diagnosticNotice != null)) {
                         onDetectedFromBrowser(enrichedUaItems, parsed.diagnosticNotice)
                     }
                 }
@@ -1065,6 +1103,7 @@ private fun createSiteAWebView(
                 view: WebView?,
                 request: WebResourceRequest?
             ): WebResourceResponse? {
+                if (isDisposed.get()) return null
                 val reqUrl = request?.url?.toString().orEmpty()
                 val reqHeaders = request?.requestHeaders.orEmpty()
                 val classified = SiteABrowserDetectionHelper.classifyInterceptedRequest(reqUrl, reqHeaders)
@@ -1091,13 +1130,20 @@ private fun createSiteAWebView(
                             headers = headers,
                             sourceDetail = classified.sourceDetail
                         )
-                        view?.post { onDetectedFromBrowser(listOf(item), null) }
+                        if (!isDisposed.get()) {
+                            view?.post {
+                                if (!isDisposed.get()) {
+                                    onDetectedFromBrowser(listOf(item), null)
+                                }
+                            }
+                        }
                     }
                 }
                 return null
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
+                if (isDisposed.get()) return
                 if (!url.isNullOrBlank() && (url.startsWith("http://") || url.startsWith("https://"))) {
                     lastMainPageUrl = url
                     onUrlUpdated(url)
@@ -1105,10 +1151,11 @@ private fun createSiteAWebView(
                 onHistoryUpdated(view)
                 view?.evaluateJavascript(SiteABrowserDetectionHelper.MEDIA_MONITOR_JS, null)
                 view?.evaluateJavascript(SiteABrowserDetectionHelper.DOM_SCAN_JS) { raw ->
+                    if (isDisposed.get()) return@evaluateJavascript
                     val pageUrl = url ?: lastMainPageUrl
                     val cookie = runCatching { CookieManager.getInstance().getCookie(pageUrl) }.getOrNull()
                     val parsed = SiteABrowserDetectionHelper.parseDomMonitorPayload(raw, pageUrl, cookie)
-                    if (parsed.items.isNotEmpty() || parsed.diagnosticNotice != null) {
+                    if (!isDisposed.get() && (parsed.items.isNotEmpty() || parsed.diagnosticNotice != null)) {
                         onDetectedFromBrowser(parsed.items, parsed.diagnosticNotice)
                     }
                 }

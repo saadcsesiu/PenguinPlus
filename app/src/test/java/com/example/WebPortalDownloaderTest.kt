@@ -97,34 +97,34 @@ class WebPortalDownloaderTest {
     }
 
     @Test
-    fun testStrictDomainPolicyBlocksUnrelatedAndLookalikes() {
-        // Lookalike attacker domains must be blocked
-        val fakeIg = WebPortalDomainPolicy.evaluateTopLevelNavigation(WebPortalConfig.IG, "https://fastdl.app.attacker.com/evil")
-        assertFalse("Lookalike domain must be blocked", fakeIg.isAllowed)
+    fun testUnlockedDomainPolicyAllowsExternalWebsitesAndRedirects() {
+        // External websites and redirects must now be allowed freely across IG, TiK, and YT portals
+        val externalIg = WebPortalDomainPolicy.evaluateTopLevelNavigation(WebPortalConfig.IG, "https://www.instagram.com/reel/abc123/")
+        assertTrue("External Instagram redirect must be allowed", externalIg.isAllowed)
 
-        val fakeTik = WebPortalDomainPolicy.evaluateTopLevelNavigation(WebPortalConfig.TIK, "https://tikdownloader.io.phishing.net")
-        assertFalse("Lookalike domain must be blocked", fakeTik.isAllowed)
+        val externalTik = WebPortalDomainPolicy.evaluateTopLevelNavigation(WebPortalConfig.TIK, "https://www.tiktok.com/@user/video/123")
+        assertTrue("External TikTok redirect must be allowed", externalTik.isAllowed)
 
-        val fakeYt = WebPortalDomainPolicy.evaluateTopLevelNavigation(WebPortalConfig.YT, "https://app.ytdown.to.malicious.org")
-        assertFalse("Lookalike domain must be blocked", fakeYt.isAllowed)
+        val externalYt = WebPortalDomainPolicy.evaluateTopLevelNavigation(WebPortalConfig.YT, "https://m.youtube.com/watch?v=dQw4w9WgXcQ")
+        assertTrue("External YouTube redirect must be allowed", externalYt.isAllowed)
 
-        // Random external websites must be blocked
         val google = WebPortalDomainPolicy.evaluateTopLevelNavigation(WebPortalConfig.IG, "https://www.google.com")
-        assertFalse("External site must be blocked", google.isAllowed)
+        assertTrue("General external website must be allowed", google.isAllowed)
+
+        val httpExternal = WebPortalDomainPolicy.evaluateTopLevelNavigation(WebPortalConfig.YT, "http://example.org/redirect")
+        assertTrue("Plain HTTP external redirect must be allowed", httpExternal.isAllowed)
     }
 
     @Test
-    fun testStrictDomainPolicyBlocksCrossPortalNavigation() {
-        // Navigating from IG to TikDownloader or YTDown is strictly forbidden
+    fun testUnlockedDomainPolicyAllowsCrossPortalNavigation() {
         val igToTik = WebPortalDomainPolicy.evaluateTopLevelNavigation(WebPortalConfig.IG, "https://tikdownloader.io/en")
-        assertFalse("Cross-portal navigation from IG to TiK must be blocked", igToTik.isAllowed)
-        assertTrue(igToTik.reason.contains("Cross-portal", ignoreCase = true))
+        assertTrue("Cross-portal web navigation from IG to TiK must be allowed", igToTik.isAllowed)
 
         val igToYt = WebPortalDomainPolicy.evaluateTopLevelNavigation(WebPortalConfig.IG, "https://app.ytdown.to/en38/")
-        assertFalse("Cross-portal navigation from IG to YT must be blocked", igToYt.isAllowed)
+        assertTrue("Cross-portal web navigation from IG to YT must be allowed", igToYt.isAllowed)
 
         val tikToIg = WebPortalDomainPolicy.evaluateTopLevelNavigation(WebPortalConfig.TIK, "https://fastdl.app/en5IW")
-        assertFalse("Cross-portal navigation from TiK to IG must be blocked", tikToIg.isAllowed)
+        assertTrue("Cross-portal web navigation from TiK to IG must be allowed", tikToIg.isAllowed)
     }
 
     @Test
@@ -132,11 +132,17 @@ class WebPortalDownloaderTest {
         val fileUrl = WebPortalDomainPolicy.evaluateTopLevelNavigation(WebPortalConfig.IG, "file:///etc/hosts")
         assertFalse("file:// must be blocked", fileUrl.isAllowed)
 
+        val contentUrl = WebPortalDomainPolicy.evaluateTopLevelNavigation(WebPortalConfig.IG, "content://media/external/video/1")
+        assertFalse("content:// must be blocked", contentUrl.isAllowed)
+
         val jsUrl = WebPortalDomainPolicy.evaluateTopLevelNavigation(WebPortalConfig.TIK, "javascript:alert(1)")
         assertFalse("javascript: must be blocked", jsUrl.isAllowed)
 
         val intentUrl = WebPortalDomainPolicy.evaluateTopLevelNavigation(WebPortalConfig.YT, "intent://some.app")
         assertFalse("intent:// must be blocked", intentUrl.isAllowed)
+
+        val emptyHost = WebPortalDomainPolicy.evaluateTopLevelNavigation(WebPortalConfig.YT, "https:///missing-host")
+        assertFalse("URL with empty host must be blocked", emptyHost.isAllowed)
     }
 
     @Test

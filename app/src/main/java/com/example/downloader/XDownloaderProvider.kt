@@ -6,18 +6,17 @@ import kotlinx.coroutines.CancellationException
 import org.json.JSONObject
 import java.io.File
 import java.net.URI
+import kotlin.math.PI
+import kotlin.math.floor
 
 /**
  * X (formerly Twitter) downloader provider.
  *
  * Extraction order (never bypasses protected accounts, login gates, or DRM):
- * 1. Optional backend X API v2 proxy (GET /2/tweets/:id?expansions=attachments.media_keys&media.fields=variants,url,type,duration_ms,height,width)
- *    when configured on the user's server with an official Developer Bearer Token.
- * 2. yt-dlp's X/Twitter extractor via YtDlpEngine for public video/GIF posts.
- * 3. Public OpenGraph/canonical media fallback for publicly exposed images/videos.
- *
- * When X blocks anonymous access and no backend X API v2 Bearer Token is configured,
- * fails honestly with API_AUTH_OR_CREDENTIAL_REQUIRED or PRIVATE_OR_RESTRICTED.
+ * 1. Optional backend X API v2 proxy (GET /2/tweets/:id) when configured with an official Developer Bearer Token.
+ * 2. yt-dlp's X/Twitter extractor via YtDlpEngine (default + syndication extractor fallback).
+ * 3. Public X syndication endpoint (cdn.syndication.twimg.com/tweet-result) to extract real video_info MP4/HLS streams.
+ * 4. Public OpenGraph/canonical media fallback — strictly rejecting video thumbnails when videos are requested.
  */
 class XDownloaderProvider(
     private val ytDlpEngine: YtDlpEngine,
@@ -78,6 +77,7 @@ class XDownloaderProvider(
 
         val canonicalUrl = resolveShortXUrl(validation.normalizedUrl)
         val tweetId = extractTweetId(canonicalUrl)
+        val preferPhotosOnly = subCategory.equals("Photos", ignoreCase = true)
 
         // 1. Try optional server-side X API v2 proxy if configured
         if (tweetId != null && backendTweetLookup != null) {
@@ -88,8 +88,7 @@ class XDownloaderProvider(
             }
         }
 
-        // 2. Try yt-dlp for public video / GIF posts
-        val preferPhotosOnly = subCategory.equals("Photos", ignoreCase = true)
+        // 2. Try yt-dlp for public video / GIF posts (default + syndication extractor fallback)
         var ytdlError: Throwable? = null
         if (!preferPhotosOnly) {
             val ytdlMeta = runCatching {
@@ -101,19 +100,41 @@ class XDownloaderProvider(
                 )
             }
             if (ytdlMeta.isSuccess) return ytdlMeta
-            val err = ytdlMeta.exceptionOrNull()
-            if (err is CancellationException) throw err
-            ytdlError = err
+            val firstErr = ytdlMeta.exceptionOrNull()
+            if (firstErr is CancellationException) throw firstErr
+
+            val ytdlSyndication = runCatching {
+                ytDlpEngine.fetchMetadata(
+                    url = canonicalUrl,
+                    platform = platform,
+                    subCategory = subCategory,
+                    extraOptions = ytDlpXSyndicationOptions()
+                )
+            }
+            if (ytdlSyndication.isSuccess) return ytdlSyndication
+            val secondErr = ytdlSyndication.exceptionOrNull()
+            if (secondErr is CancellationException) throw secondErr
+            ytdlError = secondErr ?: firstErr
         }
 
-        // 3. Public OpenGraph fallback
+        // 3. Direct public X syndication JSON endpoint (extracts real video_info MP4/HLS variants)
+        if (tweetId != null) {
+            val syndicationJson = fetchSyndicationTweetJson(tweetId)
+            if (syndicationJson != null) {
+                val parsed = parseSyndicationTweetMetadata(syndicationJson, canonicalUrl, subCategory)
+                if (parsed != null) return Result.success(parsed)
+            }
+        }
+
+        // 4. Public OpenGraph fallback (never returns video thumbnails as video metadata)
         return runCatching {
             val publicMeta = httpHelper.inspectPublicPage(
                 url = canonicalUrl,
                 preferImage = preferPhotosOnly,
                 extraHeaders = X_HEADERS
             )
-            val first = publicMeta.mediaCandidates.firstOrNull()
+            val filtered = filterPublicPageCandidates(publicMeta.mediaCandidates, subCategory)
+            val first = filtered.firstOrNull()
                 ?: throw buildHelpfulFailure(publicMeta, ytdlError)
             ResolvedMediaMetadata(
                 title = publicMeta.title ?: "X Post Media",
@@ -123,7 +144,7 @@ class XDownloaderProvider(
                 thumbnailUrl = publicMeta.thumbnailUrl,
                 directStreamUrl = first.url,
                 mimeType = first.mimeType,
-                mediaItems = publicMeta.mediaCandidates.mapIndexed { idx, candidate ->
+                mediaItems = filtered.mapIndexed { idx, candidate ->
                     ResolvedMediaItem(
                         title = "${publicMeta.title ?: "X Media"} (${idx + 1})",
                         url = candidate.url,
@@ -163,24 +184,20 @@ class XDownloaderProvider(
             if (apiJson.isSuccess) {
                 val items = extractXApiV2MediaItems(apiJson.getOrThrow(), resolution, subCategory)
                 if (items.isNotEmpty()) {
-                    val artifacts = items.take(4).mapIndexed { index, item ->
-                        val destFile = File(workDir, "x_media_${index + 1}.${item.ext}")
-                        httpHelper.downloadToFile(
-                            mediaUrl = item.url,
-                            destFile = destFile,
-                            expectedTitle = if (items.size > 1) "${titleHint ?: item.title} #${index + 1}" else (titleHint ?: item.title),
-                            fallbackMime = item.mimeType,
-                            extraHeaders = X_HEADERS,
-                            onProgress = onProgress,
-                            isPaused = isPaused
-                        )
-                    }
-                    return MediaDownloadResult(artifacts = artifacts)
+                    return downloadResolvedItems(
+                        taskId = taskId,
+                        items = items,
+                        resolution = resolution,
+                        titleHint = titleHint,
+                        workDir = workDir,
+                        onProgress = onProgress,
+                        isPaused = isPaused
+                    )
                 }
             }
         }
 
-        // 2. yt-dlp public X/Twitter video & GIF extraction
+        // 2. yt-dlp public X/Twitter video & GIF extraction (default + syndication extractor fallback)
         var ytdlError: Throwable? = null
         if (!preferPhotosOnly) {
             val ytdlResult = runCatching {
@@ -197,12 +214,50 @@ class XDownloaderProvider(
                 )
             }
             if (ytdlResult.isSuccess) return ytdlResult.getOrThrow()
-            val err = ytdlResult.exceptionOrNull()
-            if (err is CancellationException) throw err
-            ytdlError = err
+            val firstErr = ytdlResult.exceptionOrNull()
+            if (firstErr is CancellationException) throw firstErr
+
+            // Clean any partial artifacts and retry using yt-dlp's syndication API extractor
+            workDir.listFiles()?.forEach { runCatching { it.deleteRecursively() } }
+            val syndicationYtdlResult = runCatching {
+                ytDlpEngine.download(
+                    taskId = taskId,
+                    url = canonicalUrl,
+                    platform = platform,
+                    subCategory = subCategory,
+                    resolution = resolution,
+                    titleHint = titleHint,
+                    workDir = workDir,
+                    extraOptions = ytDlpXSyndicationOptions(),
+                    onProgress = onProgress
+                )
+            }
+            if (syndicationYtdlResult.isSuccess) return syndicationYtdlResult.getOrThrow()
+            val secondErr = syndicationYtdlResult.exceptionOrNull()
+            if (secondErr is CancellationException) throw secondErr
+            ytdlError = secondErr ?: firstErr
         }
 
-        // 3. Public OpenGraph fallback
+        // 3. Direct public X syndication endpoint (extracts real video_info MP4/HLS variants)
+        if (tweetId != null) {
+            val syndicationJson = fetchSyndicationTweetJson(tweetId)
+            if (syndicationJson != null) {
+                val items = extractSyndicationMediaItems(syndicationJson, resolution, subCategory)
+                if (items.isNotEmpty()) {
+                    return downloadResolvedItems(
+                        taskId = taskId,
+                        items = items,
+                        resolution = resolution,
+                        titleHint = titleHint,
+                        workDir = workDir,
+                        onProgress = onProgress,
+                        isPaused = isPaused
+                    )
+                }
+            }
+        }
+
+        // 4. Public OpenGraph fallback (strictly filters out video thumbnails when videos are requested)
         val pageMeta = runCatching {
             httpHelper.inspectPublicPage(
                 url = canonicalUrl,
@@ -214,12 +269,7 @@ class XDownloaderProvider(
             throw buildHelpfulFailure(null, err, ytdlError)
         }
 
-        val candidates = if (preferPhotosOnly) {
-            pageMeta.mediaCandidates.filter { it.mimeType.startsWith("image/") }
-        } else {
-            pageMeta.mediaCandidates
-        }
-
+        val candidates = filterPublicPageCandidates(pageMeta.mediaCandidates, subCategory)
         if (candidates.isEmpty()) {
             throw buildHelpfulFailure(pageMeta, ytdlError)
         }
@@ -242,6 +292,256 @@ class XDownloaderProvider(
 
     override suspend fun cancel(taskId: String) {
         ytDlpEngine.cancel(taskId)
+    }
+
+    private suspend fun downloadResolvedItems(
+        taskId: String,
+        items: List<ResolvedMediaItem>,
+        resolution: VideoResolution,
+        titleHint: String?,
+        workDir: File,
+        onProgress: suspend (DownloadProgressUpdate) -> Unit,
+        isPaused: () -> Boolean
+    ): MediaDownloadResult {
+        val artifacts = mutableListOf<DownloadedFileArtifact>()
+        items.take(4).forEachIndexed { index, item ->
+            val itemTitle = if (items.size > 1) "${titleHint ?: item.title} #${index + 1}" else (titleHint ?: item.title)
+            val isHls = item.ext.equals("m3u8", ignoreCase = true) ||
+                item.url.substringBefore("?").lowercase().endsWith(".m3u8")
+            if (isHls) {
+                val hlsDir = File(workDir, "hls_${index + 1}").apply { mkdirs() }
+                val hlsRes = ytDlpEngine.download(
+                    taskId = taskId,
+                    url = item.url,
+                    platform = platform,
+                    subCategory = "Videos & GIFs",
+                    resolution = resolution,
+                    titleHint = itemTitle,
+                    workDir = hlsDir,
+                    extraOptions = ytDlpXOptions(),
+                    onProgress = onProgress
+                )
+                artifacts.addAll(hlsRes.artifacts)
+            } else {
+                val destFile = File(workDir, "x_media_${index + 1}.${item.ext}")
+                val art = httpHelper.downloadToFile(
+                    mediaUrl = item.url,
+                    destFile = destFile,
+                    expectedTitle = itemTitle,
+                    fallbackMime = item.mimeType,
+                    extraHeaders = X_HEADERS,
+                    onProgress = onProgress,
+                    isPaused = isPaused
+                )
+                artifacts.add(art)
+            }
+        }
+        return MediaDownloadResult(artifacts = artifacts)
+    }
+
+    private suspend fun fetchSyndicationTweetJson(tweetId: String): String? {
+        val token = computeSyndicationToken(tweetId)
+        val url = "https://cdn.syndication.twimg.com/tweet-result?id=$tweetId&lang=en&token=$token"
+        val response = runCatching {
+            httpHelper.fetchTextWithHeaders(
+                url = url,
+                userAgent = HttpMediaHelper.DESKTOP_USER_AGENT,
+                headers = mapOf(
+                    "Accept" to "application/json",
+                    "Referer" to "https://platform.twitter.com/",
+                    "Origin" to "https://platform.twitter.com"
+                )
+            )
+        }.getOrNull() ?: return null
+        if (response.code !in 200..299 || !response.body.trimStart().startsWith("{")) {
+            return null
+        }
+        return response.body
+    }
+
+    internal fun computeSyndicationToken(tweetId: String): String {
+        val idNum = tweetId.toDoubleOrNull() ?: return "x"
+        val value = (idNum / 1e15) * PI
+        if (value.isNaN() || value.isInfinite() || value <= 0.0) return "x"
+        val digits = "0123456789abcdefghijklmnopqrstuvwxyz"
+        var intPart = floor(value).toLong()
+        var fracPart = value - intPart.toDouble()
+        val sb = StringBuilder()
+        if (intPart == 0L) {
+            sb.append('0')
+        } else {
+            val intBuf = StringBuilder()
+            while (intPart > 0L) {
+                intBuf.append(digits[(intPart % 36L).toInt()])
+                intPart /= 36L
+            }
+            sb.append(intBuf.reverse())
+        }
+        if (fracPart > 0.0) {
+            repeat(12) {
+                fracPart *= 36.0
+                val d = floor(fracPart).toInt().coerceIn(0, 35)
+                sb.append(digits[d])
+                fracPart -= d.toDouble()
+            }
+        }
+        return sb.toString().replace("0", "").ifBlank { "1" }
+    }
+
+    internal fun parseSyndicationTweetMetadata(
+        rawJson: String,
+        originalUrl: String,
+        subCategory: String
+    ): ResolvedMediaMetadata? {
+        val items = extractSyndicationMediaItems(rawJson, VideoResolution.RES_1080P, subCategory)
+        if (items.isEmpty()) return null
+        val root = runCatching { JSONObject(rawJson) }.getOrNull() ?: return null
+        val text = root.optString("text").trim().takeIf { it.isNotBlank() } ?: "X Post"
+        val first = items.first()
+        val formats = if (first.mimeType.startsWith("video/")) {
+            listOf(
+                VideoResolution.RES_360P,
+                VideoResolution.RES_480P,
+                VideoResolution.RES_720P,
+                VideoResolution.RES_1080P
+            ).map { res ->
+                MediaFormatOption(
+                    formatId = res.name,
+                    label = res.label,
+                    resolution = res,
+                    ext = "mp4",
+                    mimeType = "video/mp4"
+                )
+            }
+        } else {
+            emptyList()
+        }
+        return ResolvedMediaMetadata(
+            title = text.take(80),
+            platform = platform,
+            subCategory = subCategory,
+            originalUrl = originalUrl,
+            availableFormats = formats,
+            directStreamUrl = first.url,
+            mimeType = first.mimeType,
+            mediaItems = items
+        )
+    }
+
+    internal fun extractSyndicationMediaItems(
+        rawJson: String,
+        resolution: VideoResolution,
+        subCategory: String
+    ): List<ResolvedMediaItem> {
+        val root = runCatching { JSONObject(rawJson) }.getOrNull() ?: return emptyList()
+        val tweetText = root.optString("text").trim().takeIf { it.isNotBlank() } ?: "X Media"
+        val mediaArray = root.optJSONArray("mediaDetails") ?: return emptyList()
+
+        val preferPhotosOnly = subCategory.equals("Photos", ignoreCase = true)
+        val preferVideosOnly = subCategory.contains("Video", ignoreCase = true) || subCategory.contains("GIF", ignoreCase = true)
+        val maxBitrate = maxBitrateFor(resolution)
+
+        val items = mutableListOf<ResolvedMediaItem>()
+        for (i in 0 until mediaArray.length()) {
+            val mediaObj = mediaArray.optJSONObject(i) ?: continue
+            val type = mediaObj.optString("type").lowercase()
+            if (type == "photo" && !preferVideosOnly) {
+                val photoUrl = mediaObj.optString("media_url_https").takeIf { it.startsWith("http") } ?: continue
+                items.add(
+                    ResolvedMediaItem(
+                        title = tweetText.take(60),
+                        url = photoUrl,
+                        mimeType = "image/jpeg",
+                        ext = "jpg"
+                    )
+                )
+            } else if (!preferPhotosOnly && (type == "video" || type == "animated_gif")) {
+                val variants = mediaObj.optJSONObject("video_info")?.optJSONArray("variants") ?: continue
+                val mp4Variants = mutableListOf<Pair<Long, String>>()
+                var hlsUrl: String? = null
+                for (v in 0 until variants.length()) {
+                    val variant = variants.optJSONObject(v) ?: continue
+                    val contentType = variant.optString("content_type")
+                    val vUrl = variant.optString("url").takeIf { it.startsWith("http") } ?: continue
+                    if (contentType.equals("video/mp4", ignoreCase = true)) {
+                        val bitrate = variant.optLong("bitrate", 0L)
+                        mp4Variants.add(bitrate to vUrl)
+                    } else if (contentType.contains("mpegurl", ignoreCase = true) && hlsUrl == null) {
+                        hlsUrl = vUrl
+                    }
+                }
+                val chosen = mp4Variants
+                    .filter { it.first <= maxBitrate }
+                    .maxByOrNull { it.first }
+                    ?: mp4Variants.minByOrNull { it.first }
+                if (chosen != null) {
+                    items.add(
+                        ResolvedMediaItem(
+                            title = tweetText.take(60),
+                            url = chosen.second,
+                            mimeType = "video/mp4",
+                            ext = "mp4"
+                        )
+                    )
+                } else if (hlsUrl != null) {
+                    items.add(
+                        ResolvedMediaItem(
+                            title = tweetText.take(60),
+                            url = hlsUrl,
+                            mimeType = "application/x-mpegURL",
+                            ext = "m3u8"
+                        )
+                    )
+                }
+            }
+        }
+        return items
+    }
+
+    internal fun filterPublicPageCandidates(
+        candidates: List<HttpMediaHelper.HttpStreamCandidate>,
+        subCategory: String
+    ): List<HttpMediaHelper.HttpStreamCandidate> {
+        val preferPhotosOnly = subCategory.equals("Photos", ignoreCase = true)
+        val preferVideosOnly = subCategory.contains("Video", ignoreCase = true) || subCategory.contains("GIF", ignoreCase = true)
+
+        return when {
+            preferPhotosOnly -> {
+                val nonThumbImages = candidates.filter {
+                    it.mimeType.startsWith("image/") && !isVideoThumbnailUrl(it.url)
+                }
+                nonThumbImages.ifEmpty { candidates.filter { it.mimeType.startsWith("image/") } }
+            }
+            preferVideosOnly -> {
+                // Never fall back to video thumbnails (.jpg/.png poster frames) when downloading X videos/GIFs
+                candidates.filter { isVideoCandidate(it) }
+            }
+            else -> {
+                val videos = candidates.filter { isVideoCandidate(it) }
+                if (videos.isNotEmpty()) {
+                    videos
+                } else {
+                    candidates.filter { !isVideoThumbnailUrl(it.url) }
+                }
+            }
+        }
+    }
+
+    private fun isVideoCandidate(candidate: HttpMediaHelper.HttpStreamCandidate): Boolean {
+        if (isVideoThumbnailUrl(candidate.url)) return false
+        val path = candidate.url.lowercase().substringBefore("?").substringBefore("#")
+        return candidate.mimeType.startsWith("video/") ||
+            candidate.mimeType.contains("mpegurl", ignoreCase = true) ||
+            path.endsWith(".mp4") ||
+            path.endsWith(".m3u8") ||
+            path.endsWith(".webm")
+    }
+
+    private fun isVideoThumbnailUrl(url: String): Boolean {
+        val lower = url.lowercase()
+        return lower.contains("ext_tw_video_thumb") ||
+            lower.contains("amplify_video_thumb") ||
+            lower.contains("tweet_video_thumb")
     }
 
     internal suspend fun resolveShortXUrl(normalizedUrl: String): String {
@@ -321,12 +621,7 @@ class XDownloaderProvider(
 
         val preferPhotosOnly = subCategory.equals("Photos", ignoreCase = true)
         val preferVideosOnly = subCategory.contains("Video", ignoreCase = true) || subCategory.contains("GIF", ignoreCase = true)
-        val maxBitrate = when (resolution) {
-            VideoResolution.RES_360P -> 900_000L
-            VideoResolution.RES_480P -> 1_500_000L
-            VideoResolution.RES_720P -> 2_600_000L
-            VideoResolution.RES_1080P, VideoResolution.RES_4K -> Long.MAX_VALUE
-        }
+        val maxBitrate = maxBitrateFor(resolution)
 
         val items = mutableListOf<ResolvedMediaItem>()
         for (i in 0 until mediaArray.length()) {
@@ -372,9 +667,24 @@ class XDownloaderProvider(
         return items
     }
 
+    private fun maxBitrateFor(resolution: VideoResolution): Long {
+        return when (resolution) {
+            VideoResolution.RES_360P -> 900_000L
+            VideoResolution.RES_480P -> 1_500_000L
+            VideoResolution.RES_720P -> 2_600_000L
+            VideoResolution.RES_1080P, VideoResolution.RES_4K -> Long.MAX_VALUE
+        }
+    }
+
     private fun ytDlpXOptions(): List<Pair<String, String?>> = listOf(
         "--user-agent" to HttpMediaHelper.MOBILE_USER_AGENT,
         "--add-header" to "Referer:https://x.com/"
+    )
+
+    private fun ytDlpXSyndicationOptions(): List<Pair<String, String?>> = listOf(
+        "--user-agent" to HttpMediaHelper.DESKTOP_USER_AGENT,
+        "--add-header" to "Referer:https://x.com/",
+        "--extractor-args" to "twitter:api=syndication"
     )
 
     private fun isXHost(host: String): Boolean {

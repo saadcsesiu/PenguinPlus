@@ -139,10 +139,19 @@ fun WebPortalDownloaderScreen(
 
     DisposableEffect(portal) {
         onDispose {
-            fileChooserCallback?.onReceiveValue(null)
+            runCatching { fileChooserCallback?.onReceiveValue(null) }
             fileChooserCallback = null
-            webViewRef?.stopLoading()
-            webViewRef?.destroy()
+            webViewRef?.let { view ->
+                runCatching { view.stopLoading() }
+                runCatching { view.onPause() }
+                runCatching { view.setDownloadListener(null) }
+                runCatching { view.webChromeClient = null }
+                runCatching { view.webViewClient = WebViewClient() }
+                runCatching { (view.parent as? ViewGroup)?.removeView(view) }
+                runCatching { view.removeAllViews() }
+                runCatching { view.clearHistory() }
+                runCatching { view.destroy() }
+            }
             webViewRef = null
         }
     }
@@ -379,7 +388,7 @@ fun WebPortalDownloaderScreen(
                                 }
                             }
 
-                            // WebViewClient with Strict Website Locking & SSL Validation
+                            // WebViewClient allowing web redirects/external links while blocking unsafe schemes & invalid SSL
                             webViewClient = object : WebViewClient() {
                                 override fun shouldOverrideUrlLoading(
                                     view: WebView?,
@@ -390,7 +399,7 @@ fun WebPortalDownloaderScreen(
 
                                     val decision = WebPortalDomainPolicy.evaluateTopLevelNavigation(portal, dest)
                                     if (decision.isAllowed) {
-                                        return false // Let WebView load within assigned portal
+                                        return false // Allow http/https navigation and redirects freely
                                     }
 
                                     if (decision.isDownload) {
@@ -407,7 +416,7 @@ fun WebPortalDownloaderScreen(
                                         return true
                                     }
 
-                                    // External navigation strictly blocked without breaking in-app experience
+                                    // Unsafe scheme or invalid URL blocked cleanly
                                     securityNotice = decision.reason
                                     return true
                                 }

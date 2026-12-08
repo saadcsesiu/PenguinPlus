@@ -990,6 +990,8 @@ class HttpMediaHelper(
         private const val MAX_HTML_READ_CHARS = 2_500_000
         internal const val MOBILE_USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+        internal const val DESKTOP_USER_AGENT =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 
         internal val DIRECT_EXTENSIONS = setOf(
             ".mp4", ".webm", ".mov", ".mkv", ".m4v", ".3gp",
@@ -1008,7 +1010,7 @@ class HttpMediaHelper(
             Regex("""<meta[^>]+name=["']twitter:player:stream["'][^>]+content=["']([^"']+)["']""", RegexOption.IGNORE_CASE),
             Regex("""<video[^>]+src=["'](https?://[^"']+)["']""", RegexOption.IGNORE_CASE),
             Regex("""<source[^>]+src=["'](https?://[^"']+)["']""", RegexOption.IGNORE_CASE),
-            Regex(""""(?:playable_url_quality_hd|browser_native_hd_url|video_url|playable_url|browser_native_sd_url|playAddr|downloadAddr|contentUrl)"\s*:\s*"(https?:[^"]+)"""")
+            Regex(""""(?:playable_url_quality_hd|browser_native_hd_url|hd_src_no_ratelimit|hd_src|video_url|playable_url|browser_native_sd_url|sd_src_no_ratelimit|sd_src|playAddr|downloadAddr|contentUrl)"\s*:\s*"(https?:[^"]+)"""")
         )
 
         private val VIDEO_VERSIONS_BLOCK_REGEX = Regex(""""video_versions"\s*:\s*\[([^\]]+)]""")
