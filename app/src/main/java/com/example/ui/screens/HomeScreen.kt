@@ -50,12 +50,17 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -66,6 +71,16 @@ import com.example.downloader.SiteADetectedMedia
 import com.example.model.PlatformType
 import com.example.ui.components.SiteABrowserPanel
 import com.example.ui.components.VideoUrlParsingBanner
+import com.example.ui.motion.HomeAmbientMotionState
+import com.example.ui.motion.SignatureLaunchCardState
+import com.example.ui.motion.ambientCardFloat
+import com.example.ui.motion.quickMagicGlassGlaze
+import com.example.ui.motion.rememberHomeAmbientMotionState
+import com.example.ui.motion.rememberReducedMotionEnabled
+import com.example.ui.motion.rememberSignatureLaunchController
+import com.example.ui.motion.rememberSignatureTouchMotion
+import com.example.ui.motion.signatureCardClickable
+import com.example.ui.motion.signatureCardMotionLayer
 import com.example.ui.theme.AmberPro
 import com.example.ui.theme.BurgundyAccent
 import com.example.ui.theme.BurgundyDeep
@@ -102,9 +117,29 @@ fun HomeScreen(
     onDownloadSiteADetected: (SiteADetectedMedia, Boolean) -> Unit = { _, _ -> },
     onOpenVideoToMp4: () -> Unit = {},
     onWebPortalSelected: (WebPortalConfig) -> Unit = {},
+    isLaunchAnimationReady: Boolean = true,
+    hasPlayedLaunchAnimation: Boolean = false,
+    onLaunchAnimationPlayed: () -> Unit = {},
+    isAmbientMotionActive: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val reducedMotion = rememberReducedMotionEnabled()
+    var localHasPlayedLaunchAnimation by rememberSaveable { mutableStateOf(false) }
+    val launchAlreadyPlayed = hasPlayedLaunchAnimation || localHasPlayedLaunchAnimation
+    val launchController = rememberSignatureLaunchController(
+        isReadyToAnimate = isLaunchAnimationReady && selectedPlatform == null,
+        hasAlreadyPlayed = launchAlreadyPlayed,
+        onAnimationFinishedOrStarted = {
+            localHasPlayedLaunchAnimation = true
+            onLaunchAnimationPlayed()
+        },
+        reducedMotion = reducedMotion
+    )
+    val ambientMotionState = rememberHomeAmbientMotionState(
+        isHomeVisibleAndActive = isAmbientMotionActive && isLaunchAnimationReady && selectedPlatform == null,
+        reducedMotion = reducedMotion
+    )
 
     BackHandler(enabled = selectedPlatform != null) {
         onPlatformSelected(null)
@@ -113,6 +148,9 @@ fun HomeScreen(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
+            .onGloballyPositioned { coords ->
+                launchController.updateViewport(coords)
+            }
             .background(CreamBackground)
     ) {
         val availableViewportHeight = maxHeight
@@ -149,6 +187,7 @@ fun HomeScreen(
                 QuickPasteBar(
                     urlInput = urlInput,
                     isParsingUrl = isParsingUrl,
+                    ambientMotionState = ambientMotionState,
                     onUrlChanged = onUrlChanged,
                     onClearUrl = onClearUrl,
                     onOpenQuality = onOpenQualityModal,
@@ -179,11 +218,19 @@ fun HomeScreen(
                         PlatformCard(
                             platform = PlatformType.FACEBOOK,
                             onClick = { onPlatformSelected(PlatformType.FACEBOOK) },
+                            launchState = launchController.slotFor("facebook", horizontalBias = 1, verticalBias = 1, groupOrder = 0),
+                            ambientMotionState = ambientMotionState,
+                            ambientSlotIndex = 0,
+                            reducedMotion = reducedMotion,
                             modifier = Modifier.weight(1f)
                         )
                         PlatformCard(
                             platform = PlatformType.INSTAGRAM,
                             onClick = { onPlatformSelected(PlatformType.INSTAGRAM) },
+                            launchState = launchController.slotFor("instagram", horizontalBias = -1, verticalBias = 1, groupOrder = 1),
+                            ambientMotionState = ambientMotionState,
+                            ambientSlotIndex = 1,
+                            reducedMotion = reducedMotion,
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -196,11 +243,19 @@ fun HomeScreen(
                         PlatformCard(
                             platform = PlatformType.X,
                             onClick = { onPlatformSelected(PlatformType.X) },
+                            launchState = launchController.slotFor("x", horizontalBias = 1, verticalBias = 1, groupOrder = 2),
+                            ambientMotionState = ambientMotionState,
+                            ambientSlotIndex = 2,
+                            reducedMotion = reducedMotion,
                             modifier = Modifier.weight(1f)
                         )
                         PlatformCard(
                             platform = PlatformType.SITE_A,
                             onClick = { onPlatformSelected(PlatformType.SITE_A) },
+                            launchState = launchController.slotFor("site_a", horizontalBias = -1, verticalBias = 1, groupOrder = 3),
+                            ambientMotionState = ambientMotionState,
+                            ambientSlotIndex = 3,
+                            reducedMotion = reducedMotion,
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -213,11 +268,19 @@ fun HomeScreen(
                         PlatformCard(
                             platform = PlatformType.SITE_B,
                             onClick = { onPlatformSelected(PlatformType.SITE_B) },
+                            launchState = launchController.slotFor("site_b", horizontalBias = 1, verticalBias = 0, groupOrder = 4),
+                            ambientMotionState = ambientMotionState,
+                            ambientSlotIndex = 4,
+                            reducedMotion = reducedMotion,
                             modifier = Modifier.weight(1f)
                         )
                         WebPortalCard(
                             portal = WebPortalConfig.IG,
                             onClick = { onWebPortalSelected(WebPortalConfig.IG) },
+                            launchState = launchController.slotFor("ig", horizontalBias = -1, verticalBias = 0, groupOrder = 5),
+                            ambientMotionState = ambientMotionState,
+                            ambientSlotIndex = 5,
+                            reducedMotion = reducedMotion,
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -230,11 +293,19 @@ fun HomeScreen(
                         WebPortalCard(
                             portal = WebPortalConfig.TIK,
                             onClick = { onWebPortalSelected(WebPortalConfig.TIK) },
+                            launchState = launchController.slotFor("tik", horizontalBias = 1, verticalBias = -1, groupOrder = 6),
+                            ambientMotionState = ambientMotionState,
+                            ambientSlotIndex = 6,
+                            reducedMotion = reducedMotion,
                             modifier = Modifier.weight(1f)
                         )
                         WebPortalCard(
                             portal = WebPortalConfig.YT,
                             onClick = { onWebPortalSelected(WebPortalConfig.YT) },
+                            launchState = launchController.slotFor("yt", horizontalBias = -1, verticalBias = -1, groupOrder = 7),
+                            ambientMotionState = ambientMotionState,
+                            ambientSlotIndex = 7,
+                            reducedMotion = reducedMotion,
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -253,7 +324,11 @@ fun HomeScreen(
                 Spacer(modifier = Modifier.height(12.dp))
 
                 VideoToMp4ToolCard(
-                    onClick = onOpenVideoToMp4
+                    onClick = onOpenVideoToMp4,
+                    launchState = launchController.slotFor("video_to_mp4", horizontalBias = 0, verticalBias = -1, groupOrder = 8),
+                    ambientMotionState = ambientMotionState,
+                    ambientSlotIndex = 8,
+                    reducedMotion = reducedMotion
                 )
             }
         } else {
@@ -287,11 +362,19 @@ fun HomeScreen(
 @Composable
 private fun VideoToMp4ToolCard(
     onClick: () -> Unit,
+    launchState: SignatureLaunchCardState? = null,
+    ambientMotionState: HomeAmbientMotionState? = null,
+    ambientSlotIndex: Int = 8,
+    reducedMotion: Boolean = false,
     modifier: Modifier = Modifier
 ) {
+    val touchMotion = rememberSignatureTouchMotion(reducedMotion = reducedMotion)
+
     Box(
         modifier = modifier
             .fillMaxWidth()
+            .ambientCardFloat(ambientState = ambientMotionState, slotIndex = ambientSlotIndex)
+            .signatureCardMotionLayer(touchState = touchMotion, launchState = launchState)
             .shadow(10.dp, RoundedCornerShape(24.dp), spotColor = BurgundyDeep.copy(alpha = 0.28f))
             .clip(RoundedCornerShape(24.dp))
             .background(
@@ -310,7 +393,7 @@ private fun VideoToMp4ToolCard(
                 ),
                 shape = RoundedCornerShape(24.dp)
             )
-            .clickable { onClick() }
+            .signatureCardClickable(touchState = touchMotion, onClick = onClick)
             .padding(18.dp)
             .testTag("tool_card_video_to_mp4")
     ) {
@@ -358,10 +441,18 @@ private fun VideoToMp4ToolCard(
 private fun PlatformCard(
     platform: PlatformType,
     onClick: () -> Unit,
+    launchState: SignatureLaunchCardState? = null,
+    ambientMotionState: HomeAmbientMotionState? = null,
+    ambientSlotIndex: Int = 0,
+    reducedMotion: Boolean = false,
     modifier: Modifier = Modifier
 ) {
+    val touchMotion = rememberSignatureTouchMotion(reducedMotion = reducedMotion)
+
     Box(
         modifier = modifier
+            .ambientCardFloat(ambientState = ambientMotionState, slotIndex = ambientSlotIndex)
+            .signatureCardMotionLayer(touchState = touchMotion, launchState = launchState)
             .shadow(10.dp, RoundedCornerShape(24.dp), spotColor = BurgundyDeep.copy(alpha = 0.3f))
             .clip(RoundedCornerShape(24.dp))
             .background(
@@ -380,7 +471,7 @@ private fun PlatformCard(
                 ),
                 shape = RoundedCornerShape(24.dp)
             )
-            .clickable { onClick() }
+            .signatureCardClickable(touchState = touchMotion, onClick = onClick)
             .padding(18.dp)
             .testTag("platform_card_${platform.name.lowercase()}"),
         contentAlignment = Alignment.TopStart
@@ -433,10 +524,18 @@ private fun PlatformCard(
 private fun WebPortalCard(
     portal: WebPortalConfig,
     onClick: () -> Unit,
+    launchState: SignatureLaunchCardState? = null,
+    ambientMotionState: HomeAmbientMotionState? = null,
+    ambientSlotIndex: Int = 0,
+    reducedMotion: Boolean = false,
     modifier: Modifier = Modifier
 ) {
+    val touchMotion = rememberSignatureTouchMotion(reducedMotion = reducedMotion)
+
     Box(
         modifier = modifier
+            .ambientCardFloat(ambientState = ambientMotionState, slotIndex = ambientSlotIndex)
+            .signatureCardMotionLayer(touchState = touchMotion, launchState = launchState)
             .shadow(10.dp, RoundedCornerShape(24.dp), spotColor = BurgundyDeep.copy(alpha = 0.3f))
             .clip(RoundedCornerShape(24.dp))
             .background(
@@ -455,7 +554,7 @@ private fun WebPortalCard(
                 ),
                 shape = RoundedCornerShape(24.dp)
             )
-            .clickable { onClick() }
+            .signatureCardClickable(touchState = touchMotion, onClick = onClick)
             .padding(18.dp)
             .testTag("platform_card_${portal.cardTitle.lowercase()}"),
         contentAlignment = Alignment.TopStart
@@ -506,6 +605,7 @@ private fun WebPortalCard(
 private fun QuickPasteBar(
     urlInput: String,
     isParsingUrl: Boolean,
+    ambientMotionState: HomeAmbientMotionState? = null,
     onUrlChanged: (String) -> Unit,
     onClearUrl: () -> Unit,
     onOpenQuality: () -> Unit,
@@ -518,8 +618,10 @@ private fun QuickPasteBar(
             .fillMaxWidth()
             .clip(RoundedCornerShape(22.dp))
             .background(DarkContainer)
+            .quickMagicGlassGlaze(ambientState = ambientMotionState)
             .border(1.dp, DarkCardBorder, RoundedCornerShape(22.dp))
             .padding(16.dp)
+            .testTag("quick_magic_downloader_card")
     ) {
         Column {
             Row(

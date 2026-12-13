@@ -44,6 +44,10 @@ import coil.request.ImageRequest
 import com.example.BuildConfig
 import com.example.model.SubscriptionState
 import com.example.util.BuildIdentityInspector
+import com.example.ui.motion.rememberReducedMotionEnabled
+import com.example.ui.motion.rememberSignatureTouchMotion
+import com.example.ui.motion.signatureCardClickable
+import com.example.ui.motion.signatureCardMotionLayer
 import com.example.ui.theme.AmberPro
 import com.example.ui.theme.BurgundyAccent
 import com.example.ui.theme.BurgundyDeep
@@ -119,8 +123,12 @@ fun TopHeader(
                 Spacer(modifier = Modifier.width(10.dp))
 
                 // Pro / Free Status Badge (clickable to upgrade or see perks)
+                val proBadgeTouchMotion = rememberSignatureTouchMotion(
+                    reducedMotion = rememberReducedMotionEnabled()
+                )
                 Box(
                     modifier = Modifier
+                        .signatureCardMotionLayer(touchState = proBadgeTouchMotion)
                         .clip(RoundedCornerShape(20.dp))
                         .background(
                             if (subscriptionState.isPro) {
@@ -134,7 +142,10 @@ fun TopHeader(
                             color = if (subscriptionState.isPro) GoldAccent else DarkCardBorder,
                             shape = RoundedCornerShape(20.dp)
                         )
-                        .clickable { onProBadgeClick() }
+                        .signatureCardClickable(
+                            touchState = proBadgeTouchMotion,
+                            onClick = onProBadgeClick
+                        )
                         .padding(horizontal = 10.dp, vertical = 5.dp)
                         .testTag("status_badge_button")
                 ) {

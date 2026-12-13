@@ -80,6 +80,7 @@ fun PenguinPlusApp(viewModel: MainViewModel = viewModel()) {
     val videoConversionState by viewModel.videoConversionState.collectAsState()
     val activeWebPortal by viewModel.activeWebPortal.collectAsState()
     var showLaunchSplash by rememberSaveable { mutableStateOf(true) }
+    var hasPlayedHomeLaunchMotion by rememberSaveable { mutableStateOf(false) }
     var showDebugDiagnostics by rememberSaveable { mutableStateOf(false) }
 
     Scaffold(
@@ -144,7 +145,16 @@ fun PenguinPlusApp(viewModel: MainViewModel = viewModel()) {
                                 viewModel.downloadSiteADetectedMedia(media, convertToMp4)
                             },
                             onOpenVideoToMp4 = { viewModel.openVideoToMp4() },
-                            onWebPortalSelected = { viewModel.openWebPortal(it) }
+                            onWebPortalSelected = { viewModel.openWebPortal(it) },
+                            isLaunchAnimationReady = !showLaunchSplash,
+                            hasPlayedLaunchAnimation = hasPlayedHomeLaunchMotion,
+                            onLaunchAnimationPlayed = { hasPlayedHomeLaunchMotion = true },
+                            isAmbientMotionActive = !showLaunchSplash &&
+                                !showQualityModal &&
+                                !showSubscriptionModal &&
+                                !showSecretUpgradeDialog &&
+                                previewItem == null &&
+                                !showDebugDiagnostics
                         )
                     }
                 }
